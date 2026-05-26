@@ -1,6 +1,8 @@
 module MassFunction
 
 using FFTW: plan_irfft
+using ProgressMeter: Progress, next!
+using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c
@@ -29,17 +31,24 @@ function R_from_mass(M::Float64, cosmo::CosmologyParams)
 end
 
 """
-    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, show_progress, verbose_memory) -> NamedTuple
+    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator, nthreads,
+                 show_progress, verbose_memory) -> NamedTuple
 
-FRMF pipeline averaged over Nreal independent Gaussian realizations.
+FRMF pipeline averaged over Nreal independent realizations.
 
 Grid: N³ cells, box side L (h⁻¹ Mpc). Fields stored as Float32; physics integrals Float64.
 
 Smoothing radii: [3×cell_size, L/4] log-uniformly spaced (n_R points).
 Seeds: seed, seed+1, …, seed+Nreal-1.
 
-Set `show_progress=true` to print a progress bar over realizations.
-Set `verbose_memory=true` to print live-GC and peak-RSS at pipeline stages.
+`generator` is a callable with signature
+    (N, L, A, cosmo; seed) -> (delta_hat, norm_factor, k_mag)
+that produces the density field in Fourier space.  Default: `generate_field` (Gaussian).
+To use a non-Gaussian field, pass a closure, e.g.:
+    generator = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,100.0; seed=seed)
+
+`nthreads=1` runs serially. `nthreads>1` parallelises realizations over Julia threads
+(set JULIA_NUM_THREADS before starting Julia; each thread allocates its own field buffers).
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -56,12 +65,14 @@ Returns NamedTuple with fields:
 """
 function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                       n_R::Int=30, seed::Int=42, Nreal::Int=1,
-                      show_progress::Bool=false, verbose_memory::Bool=false)
+                      generator=generate_field,
+                      nthreads::Int=1,
+                      show_progress::Bool=false,
+                      verbose_memory::Bool=false)
 
     cell_size = L / N
     R_min = 3.0 * cell_size
     R_max = L / 4.0
-
     @assert R_min < R_max "Box too small or grid too coarse for any valid smoothing scale"
 
     R_arr = exp.(range(log(R_min), log(R_max), length=n_R))
@@ -71,71 +82,55 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     k_min_box = 2π / L
     k_nyq     = π * N / L
 
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal")
-
-    # Generate the first realization to obtain k_mag, norm_factor, and buffer shapes.
-    # Subsequent realizations reuse all buffers; only delta_hat is regenerated.
-    delta_hat, norm_factor, k_mag = generate_field(N, L, A, cosmo; seed=seed)
-    work_hat   = similar(delta_hat)
-    delta_R    = Array{Float32}(undef, N, N, N)
-    irfft_plan = plan_irfft(work_hat, N)
-
-    if verbose_memory
-        GC.gc()
-        println("  [mem] after setup:       $(round(Base.gc_live_bytes()/1024^2, digits=1)) MiB live")
-    end
-
-    f_acc          = zeros(Float64, n_R)
-    sigma_meas_acc = zeros(Float64, n_R)
-    s3_acc         = zeros(Float64, n_R)
-    s3_sq_acc      = zeros(Float64, n_R)
-
-    for r in 1:Nreal
-        if r > 1
-            delta_hat, _, _ = generate_field(N, L, A, cosmo; seed=seed + r - 1)
-        end
-
-        for (i, R) in enumerate(R_arr)
-            smooth_field_into!(delta_R, work_hat, delta_hat, k_mag, Float64(R), N, norm_factor, irfft_plan)
-            f_acc[i]          += exceedance_fraction(delta_R, dc)
-            sigma_meas_acc[i] += sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
-            s3 = measure_skewness(delta_R)
-            s3_acc[i]    += s3
-            s3_sq_acc[i] += s3^2
-        end
-
-        if show_progress
-            filled = round(Int, r / Nreal * 30)
-            print("\r  [" * "#"^filled * "-"^(30 - filled) * "] $r/$Nreal")
-            flush(stdout)
-        end
-    end
-
-    if show_progress
-        println()
-    end
-
-    if verbose_memory
-        GC.gc()
-        println("  [mem] after Nreal loop:  $(round(Base.gc_live_bytes()/1024^2, digits=1)) MiB live, " *
-                "$(round(Sys.maxrss()/1024^2, digits=1)) MiB peak RSS")
-    end
-
-    f_arr          = f_acc ./ Nreal
-    sigma_meas_arr = sigma_meas_acc ./ Nreal
-    s3_mean_arr    = s3_acc ./ Nreal
-    s3_std_arr     = Nreal > 1 ?
-        sqrt.(max.(0.0, (s3_sq_acc .- Nreal .* s3_mean_arr.^2) ./ (Nreal - 1))) :
-        zeros(Float64, n_R)
+    parallel = nthreads > 1
+    nactive  = parallel ? Threads.nthreads() : 1
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal, threads=$nactive")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
     sigma_box_arr = [sigma_R_box(R, A, cosmo, k_min_box, k_nyq) for R in R_arr]
     nu_arr        = dc ./ sigma_arr
 
+    # Per-realization storage (rows = realizations, cols = smoothing scales).
+    # Each thread writes to its own row → no synchronization needed.
+    f_per          = zeros(Float64, Nreal, n_R)
+    sigma_meas_per = zeros(Float64, Nreal, n_R)
+    s3_per         = zeros(Float64, Nreal, n_R)
+
+    prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
+
+    function run_realization(r)
+        dh, norm, km = generator(N, L, A, cosmo; seed=seed + r - 1)
+        work_hat   = similar(dh)
+        delta_R    = Array{Float32}(undef, N, N, N)
+        irfft_plan = plan_irfft(work_hat, N)
+        for (i, R) in enumerate(R_arr)
+            smooth_field_into!(delta_R, work_hat, dh, km, Float64(R), N, norm, irfft_plan)
+            f_per[r, i]          = exceedance_fraction(delta_R, dc)
+            sigma_meas_per[r, i] = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+            s3_per[r, i]         = measure_skewness(delta_R)
+        end
+        show_progress && next!(prog)
+    end
+
+    if parallel
+        Threads.@threads for r in 1:Nreal
+            run_realization(r)
+        end
+    else
+        for r in 1:Nreal
+            run_realization(r)
+        end
+    end
+
+    f_arr          = vec(mean(f_per,          dims=1))
+    sigma_meas_arr = vec(mean(sigma_meas_per, dims=1))
+    s3_mean_arr    = vec(mean(s3_per,         dims=1))
+    s3_std_arr     = Nreal > 1 ?
+        vec(std(s3_per; dims=1, corrected=true)) :
+        zeros(Float64, n_R)
+
     # n(M) = -2 ρ̄_m/M × ∂f/∂ln M via central differences in ln M.
-    # Factor of 2: cloud-in-cloud correction (Press-Schechter 1974) ensuring
-    # ∫ n(M) M/ρ̄_m d ln M = 1, matching the √(2/π) prefactor in the analytical formula.
     lnM   = log.(M_arr)
     n_arr = Vector{Float64}(undef, n_R)
     rho_m = rho_bar_m(cosmo)
@@ -143,12 +138,12 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
         df_dlnM  = (f_arr[i+1] - f_arr[i-1]) / (lnM[i+1] - lnM[i-1])
         n_arr[i] = -2rho_m / M_arr[i] * df_dlnM
     end
-    n_arr[1]   = -2rho_m / M_arr[1]   * (f_arr[2]    - f_arr[1])    / (lnM[2]    - lnM[1])
+    n_arr[1]   = -2rho_m / M_arr[1]   * (f_arr[2]     - f_arr[1])     / (lnM[2]     - lnM[1])
     n_arr[end] = -2rho_m / M_arr[end] * (f_arr[end]   - f_arr[end-1]) / (lnM[end]   - lnM[end-1])
 
     if verbose_memory
         GC.gc()
-        println("  [mem] final:             $(round(Base.gc_live_bytes()/1024^2, digits=1)) MiB live, " *
+        println("  [mem] final: $(round(Base.gc_live_bytes()/1024^2, digits=1)) MiB live, " *
                 "$(round(Sys.maxrss()/1024^2, digits=1)) MiB peak RSS")
     end
 

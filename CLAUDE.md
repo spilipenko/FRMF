@@ -75,7 +75,7 @@ Always run with `--project=.` from the repo root.
 ```
 FRMF/
 ├── Project.toml                 # dependencies: FFTW, QuadGK, SpecialFunctions,
-│                                #   PyPlot, IJulia, Statistics, Random
+│                                #   PyPlot, IJulia, Statistics, Random, ProgressMeter
 ├── Manifest.toml
 ├── src/
 │   ├── FRMF.jl                  # top-level module; includes and re-exports all submodules
@@ -96,7 +96,7 @@ FRMF/
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   └── phase3-skewness.ipynb             # Phase 3 skewness check: measured S3 vs Biagetti fit
 └── test/
-    └── runtests.jl              # 70 unit tests covering all submodules
+    └── runtests.jl              # 73 unit tests covering all submodules
 ```
 
 ### Module Responsibilities
@@ -108,7 +108,7 @@ FRMF/
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
 | `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq |
+| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. Accepts `generator` kwarg for custom field generators; `nthreads>1` parallelises realizations via `Threads.@threads` |
 | `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi` | Triple integral I(R) via log-k grid + Gauss-Legendre μ; GL nodes via Golub-Welsch (stdlib only) |
 
 ### Key Physics Conventions
