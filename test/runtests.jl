@@ -1,0 +1,114 @@
+using Test
+
+# Load the module from src/
+include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
+using .FRMF
+
+cosmo = planck2015()
+
+@testset "FRMF Phase 1 tests" begin
+
+    @testset "Cosmology" begin
+        @test cosmo.Omega_m ≈ 0.3175
+        @test cosmo.h ≈ 0.6711
+        @test rho_bar_m(cosmo) ≈ 2.775e11 * 0.3175 rtol=1e-4
+        @test hubble_E(1.0, cosmo) ≈ 1.0 rtol=1e-10   # E(a=1) = 1 by definition
+        @test hubble_E(0.5, cosmo) > 1.0               # E grows at high z
+    end
+
+    @testset "Transfer function" begin
+        # T(k→0) → 1
+        @test transfer_function(1e-6, cosmo) ≈ 1.0 rtol=1e-3
+        # T(k) must be in (0,1] for all k > 0
+        for k in [0.01, 0.1, 1.0, 10.0]
+            T = transfer_function(k, cosmo)
+            @test 0.0 < T <= 1.0
+        end
+        # T is monotonically decreasing: T(k1) > T(k2) for k1 < k2
+        @test transfer_function(0.01, cosmo) > transfer_function(0.1, cosmo)
+        @test transfer_function(0.1, cosmo) > transfer_function(1.0, cosmo)
+    end
+
+    @testset "Top-hat window" begin
+        # W(0) = 1
+        @test tophat_window(0.0) ≈ 1.0
+        # Continuity across Taylor cutoff at x=1e-3
+        @test tophat_window(1e-3 - 1e-5) ≈ tophat_window(1e-3 + 1e-5) rtol=1e-6
+        # W(x) < 1 for x > 0
+        @test tophat_window(1.0) < 1.0
+        @test tophat_window(0.5) < 1.0
+    end
+
+    @testset "Sigma_8 normalization" begin
+        A = normalize_amplitude(cosmo)
+        sigma8_check = sigma_R(8.0, A, cosmo)
+        @test sigma8_check ≈ cosmo.sigma8 rtol=1e-4
+    end
+
+    @testset "Growth factor" begin
+        # D(z=0) = 1 by normalization
+        @test growth_factor(0.0, cosmo) ≈ 1.0 rtol=1e-6
+        # D decreases with redshift
+        @test growth_factor(0.5, cosmo) < 1.0
+        @test growth_factor(1.0, cosmo) < growth_factor(0.5, cosmo)
+        # High-z limit: D(z) → a / (1+z) proportional in EdS → D ~ 1/(1+z)
+        @test growth_factor(5.0, cosmo) < growth_factor(1.0, cosmo)
+    end
+
+    @testset "delta_c" begin
+        # At z=0: delta_c = Delta_c / D(0) = 1.686
+        @test delta_c(0.0, cosmo) ≈ cosmo.Delta_c rtol=1e-6
+        # delta_c grows with z (field must be more overdense to collapse at high z)
+        @test delta_c(1.0, cosmo) > delta_c(0.0, cosmo)
+    end
+
+    @testset "Mass-radius relation" begin
+        rho_m = rho_bar_m(cosmo)
+        R = 10.0  # h⁻¹ Mpc
+        M = mass_from_R(R, cosmo)
+        @test M ≈ (4π/3) * rho_m * R^3 rtol=1e-10
+        @test R_from_mass(M, cosmo) ≈ R rtol=1e-10   # round-trip
+    end
+
+    @testset "k-grid layout" begin
+        N, L = 8, 100.0
+        k_mag, k_nyq = make_k_grid(N, L)
+        @test size(k_mag) == (N÷2+1, N, N)
+        @test k_mag[1, 1, 1] == 0.0                   # k=0 at origin
+        @test k_nyq ≈ π * N / L rtol=1e-10
+        @test all(k_mag .>= 0.0)
+    end
+
+    @testset "GRF variance" begin
+        # With N=32 the measured σ_R=8 should be within ~20% of sigma8
+        # (small box: large sample variance is expected)
+        N, L = 32, 500.0
+        A = normalize_amplitude(cosmo)
+        delta_hat, norm, k_mag = generate_field(N, L, A, cosmo; seed=1)
+        delta_R = smooth_field(delta_hat, k_mag, 8.0, N, L)
+        sigma_measured = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+        sigma_theory = sigma_R(8.0, A, cosmo)
+        @test abs(sigma_measured / sigma_theory - 1.0) < 0.5  # very loose: 1 realization
+    end
+
+    @testset "PS exceedance analytical" begin
+        A = normalize_amplitude(cosmo)
+        # f(>M) should decrease with M
+        f1 = ps_exceedance(1e12, 0.0, A, cosmo)
+        f2 = ps_exceedance(1e14, 0.0, A, cosmo)
+        f3 = ps_exceedance(1e16, 0.0, A, cosmo)
+        @test f1 > f2 > f3 > 0.0
+        # At very high mass, f → 0
+        @test ps_exceedance(1e18, 0.0, A, cosmo) < 1e-10
+    end
+
+    @testset "PS HMF positive" begin
+        A = normalize_amplitude(cosmo)
+        for M in [1e11, 1e13, 1e15]
+            @test ps_hmf(M, 0.0, A, cosmo) > 0.0
+        end
+        # n(M) decreases with M on the exponential tail
+        @test ps_hmf(1e13, 0.0, A, cosmo) > ps_hmf(1e15, 0.0, A, cosmo)
+    end
+
+end

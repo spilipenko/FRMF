@@ -1,0 +1,122 @@
+module PowerSpectrum
+
+using QuadGK
+using ..Cosmology: CosmologyParams
+
+export transfer_function, tophat_window, power_spectrum_unnorm,
+       sigma_R, normalize_amplitude, power_spectrum, sigma_R_deriv_lnM,
+       sigma_R_box
+
+"""
+    transfer_function(k, cosmo) -> Float64
+
+BBKS (1986) CDM transfer function. k in h Mpc⁻¹.
+"""
+function transfer_function(k::Float64, cosmo::CosmologyParams)
+    # q uses k in Mpc⁻¹, so k * h converts from h Mpc⁻¹ to Mpc⁻¹
+    q = (k * cosmo.h) / (cosmo.Omega_m * cosmo.h^2)  # = k / (Omega_m * h)
+    x = 2.34 * q
+    ln_term = x < 1e-4 ? 1.0 - x/2 + x^2/6 : log(1.0 + x) / x  # avoid 0/0
+    bracket = 1.0 + 3.89q + (16.1q)^2 + (5.46q)^3 + (6.71q)^4
+    return ln_term * bracket^(-0.25)
+end
+
+"""
+    tophat_window(x) -> Float64
+
+Spherical top-hat filter in Fourier space: W(x) = 3(sin x - x cos x)/x³.
+Uses Taylor expansion for |x| < 1e-3 to avoid numerical cancellation.
+"""
+function tophat_window(x::Float64)
+    if abs(x) < 1e-3
+        return 1.0 - x^2/10.0 + x^4/280.0
+    else
+        return 3.0 * (sin(x) - x*cos(x)) / x^3
+    end
+end
+
+"""
+    power_spectrum_unnorm(k, cosmo) -> Float64
+
+Unnormalized linear power spectrum P(k) ∝ k^n_s T²(k). k in h Mpc⁻¹.
+"""
+function power_spectrum_unnorm(k::Float64, cosmo::CosmologyParams)
+    T = transfer_function(k, cosmo)
+    return k^cosmo.n_s * T^2
+end
+
+"""
+    sigma_R(R, A, cosmo) -> Float64
+
+RMS density fluctuation smoothed on comoving radius R (h⁻¹ Mpc).
+σ²_R = (1/2π²) ∫ k² P(k) W²(kR) dk, integrated in log-k.
+"""
+function sigma_R(R::Float64, A::Float64, cosmo::CosmologyParams)
+    # Integrate in log-k: u = ln k, dk = k du
+    integrand(lnk) = begin
+        k = exp(lnk)
+        W = tophat_window(k * R)
+        return k^3 * A * power_spectrum_unnorm(k, cosmo) * W^2
+    end
+    # Integration limits: k from 1e-5 to 1e3 h Mpc⁻¹ covers all relevant modes
+    val, _ = quadgk(integrand, log(1e-5), log(1e3); rtol=1e-6)
+    return sqrt(val / (2π^2))
+end
+
+"""
+    normalize_amplitude(cosmo) -> Float64
+
+Find the normalization amplitude A such that σ(R=8 h⁻¹ Mpc) = σ₈.
+"""
+function normalize_amplitude(cosmo::CosmologyParams)
+    R8 = 8.0  # h⁻¹ Mpc
+    sigma_unnorm = sigma_R(R8, 1.0, cosmo)
+    return (cosmo.sigma8 / sigma_unnorm)^2
+end
+
+"""
+    power_spectrum(k, A, cosmo) -> Float64
+
+Normalized linear power spectrum at z=0. k in h Mpc⁻¹, P(k) in (h⁻¹ Mpc)³.
+"""
+function power_spectrum(k::Float64, A::Float64, cosmo::CosmologyParams)
+    return A * power_spectrum_unnorm(k, cosmo)
+end
+
+"""
+    sigma_R_deriv_lnM(R, A, cosmo) -> Float64
+
+Numerical logarithmic derivative d ln σ_R / d ln M at mass M(R), via
+d ln σ / d ln M = (d ln σ / d ln R) × (1/3), since M ∝ R³.
+Uses central finite differences with ε = 1e-3 in ln R.
+"""
+function sigma_R_deriv_lnM(R::Float64, A::Float64, cosmo::CosmologyParams)
+    eps = 1e-3
+    Rp = R * exp(eps)
+    Rm = R * exp(-eps)
+    dlnsig_dlnR = (log(sigma_R(Rp, A, cosmo)) - log(sigma_R(Rm, A, cosmo))) / (2eps)
+    return dlnsig_dlnR / 3.0  # d ln σ / d ln M = (1/3) d ln σ / d ln R
+end
+
+"""
+    sigma_R_box(R, A, cosmo, k_min, k_max) -> Float64
+
+RMS density fluctuation σ_R using only the modes present in a finite box,
+i.e. integrating from k_min = 2π/L to k_max = πN/L (Nyquist).
+
+This is the variance that the discrete FRMF field actually has; comparing
+FRMF against PS with this σ removes finite-box and UV-cutoff biases and
+isolates purely statistical noise.
+"""
+function sigma_R_box(R::Float64, A::Float64, cosmo::CosmologyParams,
+                     k_min::Float64, k_max::Float64)
+    integrand(lnk) = begin
+        k = exp(lnk)
+        W = tophat_window(k * R)
+        return k^3 * A * power_spectrum_unnorm(k, cosmo) * W^2
+    end
+    val, _ = quadgk(integrand, log(k_min), log(k_max); rtol=1e-6)
+    return sqrt(val / (2π^2))
+end
+
+end # module
