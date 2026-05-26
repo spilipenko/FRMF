@@ -3,9 +3,10 @@ module GridField
 using FFTW
 using LinearAlgebra: mul!
 using Random: MersenneTwister
-using ..PowerSpectrum: power_spectrum, tophat_window
+using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
-export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction
+export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
+       generate_ng_field, measure_skewness
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -99,6 +100,75 @@ function smooth_field(delta_hat::Array{ComplexF32,3}, k_mag::Array{Float32,3},
     irfft_plan = plan_irfft(work_hat, N)
     smooth_field_into!(delta_R, work_hat, delta_hat, k_mag, R, N, norm_factor, irfft_plan)
     return delta_R
+end
+
+"""
+    generate_ng_field(N, L, A, cosmo, fNL; seed=42) -> (delta_hat, norm_factor, k_mag)
+
+Non-Gaussian density field from the local f_NL model (§8.2 of FRMF_project.md).
+Returns same shape and signature as `generate_field`; fNL=0 is algebraically identical
+to the Gaussian pipeline.
+
+Pipeline:
+  1. φ_G(k) = η̂(k) √(P(k)/M(k)²)   [gravitational potential, spectrum P_Φ = P/M²]
+  2. Φ_NG(x) = φ_G(x) + f_NL [φ_G²(x) − ⟨φ_G²⟩]   [quadratic correction, real space]
+  3. δ̂_NG(k) = M(k) FFT[Φ_NG](k) / norm   [Poisson kernel back to density]
+
+Note: aliasing from φ_G² is O(0.1%) for |f_NL| ≲ 100; zero-padding not applied.
+"""
+function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64; seed::Int=42)
+    rng = MersenneTwister(seed)
+    eta = randn(rng, Float32, N, N, N)
+    eta_hat = rfft(eta)
+    k_mag, _ = make_k_grid(N, L)
+    norm_factor = Float32(Float64(N)^1.5 / L^1.5)
+
+    # Step 1: φ̂_G with spectrum P_Φ = P(k)/M(k)²
+    phi_hat = similar(eta_hat)
+    @inbounds for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        if k == 0.0
+            phi_hat[i] = zero(ComplexF32)
+        else
+            Mk = poisson_kernel(k, cosmo)
+            phi_hat[i] = eta_hat[i] * Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
+        end
+    end
+
+    # Step 2: real-space φ_G and local f_NL correction
+    phi_G = irfft(phi_hat, N) .* norm_factor          # shape (N,N,N), physical units
+    phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
+    Phi_NG = phi_G .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)
+
+    # Step 3: FFT Φ_NG and apply Poisson kernel to get δ̂_NG in "internal" units
+    # rfft(phi_G) = norm_factor * phi_hat (exact up to Float32 rounding), so dividing
+    # rfft(Phi_NG) by norm_factor converts back to the same internal normalization as
+    # generate_field, i.e. irfft(delta_hat, N) * norm_factor = δ_NG(x).
+    Phi_NG_hat = rfft(Phi_NG)
+    delta_hat = similar(phi_hat)
+    @inbounds for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        if k == 0.0
+            delta_hat[i] = zero(ComplexF32)
+        else
+            delta_hat[i] = Float32(poisson_kernel(k, cosmo)) * Phi_NG_hat[i] / norm_factor
+        end
+    end
+
+    return delta_hat, norm_factor, k_mag
+end
+
+"""
+    measure_skewness(delta_R) -> Float64
+
+Reduced skewness S₃ = ⟨δ³⟩ / ⟨δ²⟩² of the smoothed real-space density field.
+For a Gaussian field, S₃ = 0 in expectation; finite-sample noise scales as 1/√N³.
+"""
+function measure_skewness(delta_R::Array{Float32,3})
+    n = length(delta_R)
+    m2 = sum(x -> Float64(x)^2, delta_R) / n
+    m3 = sum(x -> Float64(x)^3, delta_R) / n
+    return m3 / m2^2
 end
 
 """

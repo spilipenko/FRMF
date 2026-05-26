@@ -126,6 +126,70 @@ cosmo = planck2015()
         # Progress bar path: must run without error
         r3 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, show_progress=true)
         @test r3.f == r2.f
+        # s3 fields present and correctly shaped
+        @test length(r1.s3_mean) == length(r1.M)
+        @test length(r1.s3_std)  == length(r1.M)
+        # Nreal=1: s3_std is all zeros
+        @test all(r1.s3_std .== 0.0)
+        # Nreal=2: s3_std is non-negative; different seeds give different S3
+        @test all(r2.s3_std .>= 0.0)
+        @test r1.s3_mean != r2.s3_mean
     end
 
+end
+
+@testset "Phase 3: Poisson kernel" begin
+    # M(k) > 0 for k > 0
+    @test poisson_kernel(0.01, cosmo) > 0.0
+    @test poisson_kernel(0.1,  cosmo) > 0.0
+    @test poisson_kernel(1.0,  cosmo) > 0.0
+    # M(k) is increasing for k in [0.01, 1.0] (well below the turnover at k ~ 5 h/Mpc)
+    @test poisson_kernel(0.01, cosmo) < poisson_kernel(0.1, cosmo)
+    @test poisson_kernel(0.1,  cosmo) < poisson_kernel(1.0, cosmo)
+    # At very small k, T(k) → 1 so M(k) ∝ k²: ratio M(0.001)/M(0.0001) ≈ 100
+    r = poisson_kernel(0.001, cosmo) / poisson_kernel(0.0001, cosmo)
+    @test r ≈ 100.0 rtol=0.05
+end
+
+@testset "Phase 3: generate_ng_field fNL=0 identity" begin
+    # With fNL=0 the NG pipeline reduces algebraically to the Gaussian one;
+    # smoothed variance should agree to Float32 round-trip precision (~1e-6).
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+    dh_g,  _, km = generate_field(N, L, A, cosmo; seed=1)
+    dh_ng, _, _  = generate_ng_field(N, L, A, cosmo, 0.0; seed=1)
+    delta_g  = smooth_field(dh_g,  km, 8.0, N, L)
+    delta_ng = smooth_field(dh_ng, km, 8.0, N, L)
+    sigma_g  = sqrt(sum(x -> Float64(x)^2, delta_g)  / length(delta_g))
+    sigma_ng = sqrt(sum(x -> Float64(x)^2, delta_ng) / length(delta_ng))
+    @test sigma_ng ≈ sigma_g rtol=1e-4
+end
+
+@testset "Phase 3: generate_ng_field fNL≠0" begin
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+    dh, _, km = generate_ng_field(N, L, A, cosmo, 100.0; seed=3)
+    # No NaN/Inf in the Fourier field
+    @test all(isfinite, real.(dh))
+    @test all(isfinite, imag.(dh))
+    # Smoothed field variance is finite and positive
+    delta_R = smooth_field(dh, km, 8.0, N, L)
+    sigma2 = sum(x -> Float64(x)^2, delta_R) / length(delta_R)
+    @test sigma2 > 0.0
+    @test isfinite(sigma2)
+end
+
+@testset "Phase 3: measure_skewness" begin
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+    # Gaussian field: skewness is 0 in expectation; single-realization noise ~ 1/√N³ ≈ 0.006
+    dh_g, _, km = generate_field(N, L, A, cosmo; seed=7)
+    delta_g = smooth_field(dh_g, km, 8.0, N, L)
+    s3_g = measure_skewness(delta_g)
+    @test isfinite(s3_g)
+    @test abs(s3_g) < 1.0   # loose: 1 realization on small grid
+    # NG field: result is finite and well-defined
+    dh_ng, _, _ = generate_ng_field(N, L, A, cosmo, 100.0; seed=7)
+    delta_ng = smooth_field(dh_ng, km, 8.0, N, L)
+    @test isfinite(measure_skewness(delta_ng))
 end

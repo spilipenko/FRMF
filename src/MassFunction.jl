@@ -4,7 +4,7 @@ using FFTW: plan_irfft
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c
-using ..GridField: generate_field, smooth_field_into!, exceedance_fraction
+using ..GridField: generate_field, smooth_field_into!, exceedance_fraction, measure_skewness
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -48,6 +48,8 @@ Returns NamedTuple with fields:
   - `sigma_M`             σ_M (continuous integral, z=0)
   - `sigma_M_box`         σ_M integrating only box modes [k_min, k_Nyq]
   - `sigma_M_measured`    σ_M measured from smoothed field, averaged over realizations
+  - `s3_mean`             mean reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩² averaged over Nreal
+  - `s3_std`              sample std of S₃ across Nreal realizations (0 for Nreal=1)
   - `nu`                  ν = δ_c(z)/σ_M (continuous)
   - `A`, `dc`             normalization amplitude, δ_c(z)
   - `k_min`, `k_nyq`      IR and UV k-limits of this box
@@ -85,6 +87,8 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     f_acc          = zeros(Float64, n_R)
     sigma_meas_acc = zeros(Float64, n_R)
+    s3_acc         = zeros(Float64, n_R)
+    s3_sq_acc      = zeros(Float64, n_R)
 
     for r in 1:Nreal
         if r > 1
@@ -95,6 +99,9 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             smooth_field_into!(delta_R, work_hat, delta_hat, k_mag, Float64(R), N, norm_factor, irfft_plan)
             f_acc[i]          += exceedance_fraction(delta_R, dc)
             sigma_meas_acc[i] += sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+            s3 = measure_skewness(delta_R)
+            s3_acc[i]    += s3
+            s3_sq_acc[i] += s3^2
         end
 
         if show_progress
@@ -116,6 +123,10 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     f_arr          = f_acc ./ Nreal
     sigma_meas_arr = sigma_meas_acc ./ Nreal
+    s3_mean_arr    = s3_acc ./ Nreal
+    s3_std_arr     = Nreal > 1 ?
+        sqrt.(max.(0.0, (s3_sq_acc .- Nreal .* s3_mean_arr.^2) ./ (Nreal - 1))) :
+        zeros(Float64, n_R)
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
@@ -144,6 +155,7 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     return (R=R_arr, M=M_arr, f=f_arr, n=n_arr,
             sigma_M=sigma_arr, sigma_M_box=sigma_box_arr,
             sigma_M_measured=sigma_meas_arr,
+            s3_mean=s3_mean_arr, s3_std=s3_std_arr,
             nu=nu_arr, A=A, dc=dc,
             k_min=k_min_box, k_nyq=k_nyq)
 end

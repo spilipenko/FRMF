@@ -5,7 +5,7 @@ using ..Cosmology: CosmologyParams
 
 export transfer_function, tophat_window, power_spectrum_unnorm,
        sigma_R, normalize_amplitude, power_spectrum, sigma_R_deriv_lnM,
-       sigma_R_box
+       sigma_R_box, poisson_kernel
 
 """
     transfer_function(k, cosmo) -> Float64
@@ -117,6 +117,17 @@ function sigma_R_box(R::Float64, A::Float64, cosmo::CosmologyParams,
     end
     val, _ = quadgk(integrand, log(k_min), log(k_max); rtol=1e-6)
     return sqrt(val / (2π^2))
+end
+
+"""
+    poisson_kernel(k, cosmo) -> Float64
+
+Poisson kernel M(k) relating density contrast to gravitational potential: δ(k) = M(k) Φ(k).
+k in h Mpc⁻¹; returns dimensionless M(k) = 2k²T(k)(c/H₀)² / (3Ω_m) with c/H₀ = 3000 h⁻¹ Mpc.
+"""
+function poisson_kernel(k::Float64, cosmo::CosmologyParams)
+    T = transfer_function(k, cosmo)
+    return 2k^2 * T * 3000.0^2 / (3 * cosmo.Omega_m)
 end
 
 end # module

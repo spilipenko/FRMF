@@ -81,16 +81,20 @@ FRMF/
 │   ├── FRMF.jl                  # top-level module; includes and re-exports all submodules
 │   ├── Cosmology.jl             # CosmologyParams struct, planck2015(), rho_bar_m, hubble_E
 │   ├── PowerSpectrum.jl         # transfer_function, tophat_window, power_spectrum,
-│   │                            #   sigma_R, sigma_R_box, normalize_amplitude, sigma_R_deriv_lnM
+│   │                            #   sigma_R, sigma_R_box, normalize_amplitude, sigma_R_deriv_lnM,
+│   │                            #   poisson_kernel
 │   ├── GrowthFactor.jl          # growth_factor (Heath integral), delta_c
 │   ├── PressSchechter.jl        # ps_hmf, ps_exceedance,
 │   │                            #   ps_hmf_box, ps_exceedance_box (box-limited σ variants)
-│   ├── GridField.jl             # make_k_grid, generate_field (rfft), smooth_field, exceedance_fraction
+│   ├── GridField.jl             # make_k_grid, generate_field (rfft), smooth_field,
+│   │                            #   exceedance_fraction, generate_ng_field, measure_skewness
 │   └── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf
 ├── notebooks/
-│   └── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
+│   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
+│   ├── phase2-convergence.ipynb          # Phase 2 convergence study
+│   └── phase3-skewness.ipynb             # Phase 3 skewness check: measured S3 vs Biagetti fit
 └── test/
-    └── runtests.jl              # 36 unit tests covering all submodules
+    └── runtests.jl              # 61 unit tests covering all submodules
 ```
 
 ### Module Responsibilities
@@ -98,11 +102,11 @@ FRMF/
 | Module | Key exports | Notes |
 |---|---|---|
 | `Cosmology` | `CosmologyParams`, `planck2015`, `rho_bar_m`, `hubble_E` | Planck 2015 defaults; immutable struct |
-| `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude` | All integrals in log-k via QuadGK |
+| `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude`, `poisson_kernel` | All integrals in log-k via QuadGK; `poisson_kernel` M(k) = 2k²T(k)×3000²/(3Ω_m) |
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
-| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, nu, A, dc, k_min, k_nyq |
+| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT |
+| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq |
 
 ### Key Physics Conventions
 
@@ -118,12 +122,30 @@ The FRMF field contains only modes in [k_min = 2π/L, k_Nyq = πN/L]. Comparing 
 1. **IR (finite-box)**: missing modes k < k_min underestimate σ_R for large R. Use `ps_hmf_box`/`ps_exceedance_box` (which integrate σ only over [k_min, k_Nyq]) to isolate this from statistical noise.
 2. **Sample variance**: at high masses, only a few modes fall inside W(kR), so a single realization is not ergodic. Multiple realizations (Phase 2) are required.
 
+### Non-Gaussian Field Generation (Phase 3)
+
+The local f_NL pipeline in `generate_ng_field`:
+1. Generate φ_G with spectrum P_Φ(k) = P(k)/M(k)² (gravitational potential field)
+2. Apply quadratic correction in real space: Φ_NG = φ_G + f_NL(φ_G² − ⟨φ_G²⟩)
+3. Convert to density via Poisson kernel: δ̂_NG(k) = M(k) × FFT[Φ_NG](k) / norm
+
+`generate_ng_field` returns the same signature as `generate_field`; f_NL=0 is algebraically
+identical to the Gaussian pipeline (verified to Float32 precision). Aliasing from φ_G² is
+O(0.1%) for |f_NL| ≤ 100; zero-padding not applied.
+
+The reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩² is measured per-realization by `measure_skewness`
+and accumulated in `compute_frmf` → fields `s3_mean` and `s3_std` (sample std, Bessel-corrected;
+zero for Nreal=1). The noise in S₃ scales as ~√(15/N_eff)/σ_R where N_eff ≈ (L/R)³,
+so S₃ becomes unreliable at large R (few independent patches).
+
+Reference: Biagetti et al. 2022 empirical fit: S₃(M,z) ≈ 1.8×10⁻⁴ f_NL / (σ_M^0.838 D^0.162).
+
 ### Phases (from FRMF_project.md)
 
 | Phase | Status | Description |
 |---|---|---|
 | 1 | Complete | Gaussian field, single realization, FRMF vs PS |
-| 2 | Planned | Convergence study: vary N, L, N_real |
-| 3 | Planned | Constant f_NL non-Gaussianity |
+| 2 | Complete | Convergence study: vary N, L, N_real |
+| 3 | In progress | Constant f_NL non-Gaussianity: field generation + skewness check done |
 | 4 | Planned | Running f_NL (Baldi et al. 2024 tanh model) |
 | 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |
