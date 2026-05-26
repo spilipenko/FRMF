@@ -111,4 +111,21 @@ cosmo = planck2015()
         @test ps_hmf(1e13, 0.0, A, cosmo) > ps_hmf(1e15, 0.0, A, cosmo)
     end
 
+    @testset "compute_frmf Nreal averaging" begin
+        N, L = 32, 30.0
+        r1 = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7)
+        r2 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7)
+        # Shape unchanged
+        @test length(r1.M) == length(r2.M)
+        @test length(r1.n) == length(r2.n)
+        # Averaging two distinct seeds must change f
+        @test r1.f != r2.f
+        # Fractions must be valid probabilities
+        @test all(r2.f .>= 0.0)
+        @test all(r2.f .<= 1.0)
+        # Progress bar path: must run without error
+        r3 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, show_progress=true)
+        @test r3.f == r2.f
+    end
+
 end
