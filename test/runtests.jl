@@ -193,3 +193,33 @@ end
     delta_ng = smooth_field(dh_ng, km, 8.0, N, L)
     @test isfinite(measure_skewness(delta_ng))
 end
+
+@testset "Phase 3: NonGaussian analytical" begin
+    A = normalize_amplitude(cosmo)
+    R = 5.0   # h⁻¹ Mpc — well within the integral's k range
+
+    # I(R) > 0 (all integrand terms are non-negative in the squeezed limit)
+    I = skewness_integral_I(R, A, cosmo; Nk=50, Nmu=10)
+    @test I > 0.0
+    @test isfinite(I)
+
+    # S3 sign tracks fNL sign
+    @test reduced_skewness_s3(R,  100.0, A, cosmo; Nk=50, Nmu=10) > 0.0
+    @test reduced_skewness_s3(R, -100.0, A, cosmo; Nk=50, Nmu=10) < 0.0
+
+    # dS3/dlnsig is finite
+    dS3 = s3_deriv_dlnsig(R, 100.0, A, cosmo; Nk=50, Nmu=10)
+    @test isfinite(dS3)
+
+    # All ratio functions → 1 at fNL=0 (Gaussian limit)
+    M = 1e13
+    @test ratio_lv(M, 0.0, 0.0, A, cosmo; Nk=50, Nmu=10) ≈ 1.0 rtol=1e-10
+    @test ratio_mvj(M, 0.0, 0.0, A, cosmo; Nk=50, Nmu=10) ≈ 1.0 rtol=1e-10
+    @test ratio_grossi(M, 0.0, 0.0, A, cosmo; Nk=50, Nmu=10) ≈ 1.0 rtol=1e-4
+
+    # ratio_mvj returns NaN when saddle-point condition fails (very large fNL, low mass)
+    # S3 ≈ 1.8e-4 * fNL / σ^0.838; need Dc * S3/3 > 1 → fNL ≈ 3/(Dc*1.8e-4/σ^0.838)
+    # At M=1e11, σ ≈ 1.5; fNL=1e5: S3 ≈ 0.17, Dc*S3/3 ≈ 0.1 — not enough
+    # Use fNL=1e6 to reliably trigger breakdown
+    @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
+end

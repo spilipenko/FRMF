@@ -6,6 +6,7 @@ include("GrowthFactor.jl")
 include("PressSchechter.jl")
 include("GridField.jl")
 include("MassFunction.jl")
+include("NonGaussian.jl")
 
 using .Cosmology
 using .PowerSpectrum
@@ -13,6 +14,7 @@ using .GrowthFactor
 using .PressSchechter
 using .GridField
 using .MassFunction
+using .NonGaussian
 
 export CosmologyParams, planck2015, rho_bar_m, hubble_E
 export transfer_function, tophat_window, power_spectrum, sigma_R,
@@ -22,5 +24,7 @@ export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
        generate_ng_field, measure_skewness
 export mass_from_R, R_from_mass, compute_frmf
+export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
+       ratio_lv, ratio_mvj, ratio_grossi
 
 end # module

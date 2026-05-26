@@ -88,13 +88,15 @@ FRMF/
 │   │                            #   ps_hmf_box, ps_exceedance_box (box-limited σ variants)
 │   ├── GridField.jl             # make_k_grid, generate_field (rfft), smooth_field,
 │   │                            #   exceedance_fraction, generate_ng_field, measure_skewness
-│   └── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf
+│   ├── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf
+│   └── NonGaussian.jl           # skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
+│                                #   ratio_lv, ratio_mvj, ratio_grossi
 ├── notebooks/
 │   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   └── phase3-skewness.ipynb             # Phase 3 skewness check: measured S3 vs Biagetti fit
 └── test/
-    └── runtests.jl              # 61 unit tests covering all submodules
+    └── runtests.jl              # 70 unit tests covering all submodules
 ```
 
 ### Module Responsibilities
@@ -107,6 +109,7 @@ FRMF/
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
 | `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT |
 | `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq |
+| `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi` | Triple integral I(R) via log-k grid + Gauss-Legendre μ; GL nodes via Golub-Welsch (stdlib only) |
 
 ### Key Physics Conventions
 
@@ -140,12 +143,23 @@ so S₃ becomes unreliable at large R (few independent patches).
 
 Reference: Biagetti et al. 2022 empirical fit: S₃(M,z) ≈ 1.8×10⁻⁴ f_NL / (σ_M^0.838 D^0.162).
 
+### Analytical HMF Ratio Formulas (§10)
+
+`NonGaussian.jl` provides three analytical predictions for n_NG/n_G:
+- `ratio_lv`: LoVerde et al. (2008) Edgeworth expansion; valid for |S₃|σ ≲ 0.1.
+- `ratio_mvj`: MVJ saddle-point (Baldi et al. 2024 Eq. 4.1); preferred for large negative f_NL. Returns NaN when 1 - Δ_c S₃/3 ≤ 0.
+- `ratio_grossi`: Grossi et al. (2007) all-orders integral; preferred for large positive f_NL.
+
+All three take `(M, z, fNL, A, cosmo)` and accept `q` (fudge factor), `Nk`, `Nmu` kwargs. All return 1.0 at fNL=0 (Gaussian limit).
+
+The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20 Gauss-Legendre points for the μ ∈ [-1,1] angle. GL nodes are computed via Golub-Welsch (LinearAlgebra.eigen, stdlib, no new dependency).
+
 ### Phases (from FRMF_project.md)
 
 | Phase | Status | Description |
 |---|---|---|
 | 1 | Complete | Gaussian field, single realization, FRMF vs PS |
 | 2 | Complete | Convergence study: vary N, L, N_real |
-| 3 | In progress | Constant f_NL non-Gaussianity: field generation + skewness check done |
+| 3 | In progress | Constant f_NL: field generation, skewness check, analytical ratio functions done; FRMF ratio notebook pending |
 | 4 | Planned | Running f_NL (Baldi et al. 2024 tanh model) |
 | 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |
