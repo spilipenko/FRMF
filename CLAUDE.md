@@ -96,7 +96,7 @@ FRMF/
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   └── phase3-skewness.ipynb             # Phase 3 skewness check: measured S3 vs Biagetti fit
 └── test/
-    └── runtests.jl              # 73 unit tests covering all submodules
+    └── runtests.jl              # 84 unit tests covering all submodules
 ```
 
 ### Module Responsibilities
@@ -107,8 +107,8 @@ FRMF/
 | `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude`, `poisson_kernel` | All integrals in log-k via QuadGK; `poisson_kernel` M(k) = 2k²T(k)×3000²/(3Ω_m) |
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
-| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. Accepts `generator` kwarg for custom field generators; `nthreads>1` parallelises realizations via `Threads.@threads` |
+| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field` accepts `anti=true` to produce the paired anti-field Φ⁻ = −φ_G + f_NL(φ_G²−⟨φ_G²⟩) |
+| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. Accepts `generator`/`anti_generator` for custom field types; `paired=true` for Angulo-Pontzen variance suppression (Nreal = number of pairs); `nthreads>1` parallelises via `Threads.@threads` |
 | `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi` | Triple integral I(R) via log-k grid + Gauss-Legendre μ; GL nodes via Golub-Welsch (stdlib only) |
 
 ### Key Physics Conventions
@@ -161,5 +161,6 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 | 1 | Complete | Gaussian field, single realization, FRMF vs PS |
 | 2 | Complete | Convergence study: vary N, L, N_real |
 | 3 | In progress | Constant f_NL: field generation, skewness check, analytical ratio functions done; FRMF ratio notebook pending |
+| 5B | In progress | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`, `anti_generator`); notebook pending |
 | 4 | Planned | Running f_NL (Baldi et al. 2024 tanh model) |
 | 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |

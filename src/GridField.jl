@@ -103,7 +103,7 @@ function smooth_field(delta_hat::Array{ComplexF32,3}, k_mag::Array{Float32,3},
 end
 
 """
-    generate_ng_field(N, L, A, cosmo, fNL; seed=42) -> (delta_hat, norm_factor, k_mag)
+    generate_ng_field(N, L, A, cosmo, fNL; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
 
 Non-Gaussian density field from the local f_NL model (§8.2 of FRMF_project.md).
 Returns same shape and signature as `generate_field`; fNL=0 is algebraically identical
@@ -114,9 +114,12 @@ Pipeline:
   2. Φ_NG(x) = φ_G(x) + f_NL [φ_G²(x) − ⟨φ_G²⟩]   [quadratic correction, real space]
   3. δ̂_NG(k) = M(k) FFT[Φ_NG](k) / norm   [Poisson kernel back to density]
 
-Note: aliasing from φ_G² is O(0.1%) for |f_NL| ≲ 100; zero-padding not applied.
+Set `anti=true` to generate the paired anti-field (§5B.2):
+  Φ⁻(x) = −φ_G(x) + f_NL [φ_G²(x) − ⟨φ_G²⟩]
+Only the linear Gaussian part flips sign; the quadratic correction is unchanged.
 """
-function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64; seed::Int=42)
+function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
+                            seed::Int=42, anti::Bool=false)
     rng = MersenneTwister(seed)
     eta = randn(rng, Float32, N, N, N)
     eta_hat = rfft(eta)
@@ -135,15 +138,14 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64; 
         end
     end
 
-    # Step 2: real-space φ_G and local f_NL correction
-    phi_G = irfft(phi_hat, N) .* norm_factor          # shape (N,N,N), physical units
+    # Step 2: real-space φ_G and local f_NL correction.
+    # anti=true flips only the linear part (§5B.2): Φ⁻ = −φ_G + f_NL(φ_G² − ⟨φ_G²⟩)
+    phi_G = irfft(phi_hat, N) .* norm_factor
     phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
-    Phi_NG = phi_G .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)
+    linear = anti ? -phi_G : phi_G
+    Phi_NG = linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)
 
     # Step 3: FFT Φ_NG and apply Poisson kernel to get δ̂_NG in "internal" units
-    # rfft(phi_G) = norm_factor * phi_hat (exact up to Float32 rounding), so dividing
-    # rfft(Phi_NG) by norm_factor converts back to the same internal normalization as
-    # generate_field, i.e. irfft(delta_hat, N) * norm_factor = δ_NG(x).
     Phi_NG_hat = rfft(Phi_NG)
     delta_hat = similar(phi_hat)
     @inbounds for i in eachindex(k_mag)

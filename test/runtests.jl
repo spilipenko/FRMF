@@ -144,6 +144,40 @@ cosmo = planck2015()
         @test r_ng.f != r1.f
     end
 
+    @testset "compute_frmf paired realizations" begin
+        N, L = 32, 30.0
+
+        # Gaussian paired, Nreal=1: s3_mean must be exactly 0 per pair
+        # because δ⁻ = −δ⁺ so s3⁻ = −s3⁺ and the pair average cancels.
+        rp1 = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true)
+        @test all(rp1.s3_mean .== 0.0)
+        @test all(rp1.f .>= 0.0)
+        @test all(rp1.f .<= 1.0)
+        @test all(rp1.s3_std .== 0.0)   # Nreal=1 → std undefined, stored as 0
+
+        # Gaussian paired, Nreal=2: std is non-negative; f differs from Nreal=1
+        rp2 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, paired=true)
+        @test all(rp2.s3_mean .== 0.0)  # each pair still cancels exactly
+        @test all(rp2.s3_std  .== 0.0)  # both pairs give s3=0, so std=0 too
+        @test rp1.f != rp2.f            # different number of pairs → different f
+
+        # PNG paired with anti_generator: signal preserved (s3_mean ≠ 0)
+        fNL = 100.0
+        gen_ng  = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed)
+        anti_ng = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=true)
+        rp_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true,
+                             generator=gen_ng, anti_generator=anti_ng)
+        @test length(rp_ng.M) == length(rp1.M)
+        @test !all(rp_ng.s3_mean .== 0.0)   # PNG signal survives pairing
+
+        # anti=true field in generate_ng_field differs from positive field
+        A = normalize_amplitude(cosmo)
+        dh_plus, norm, km = generate_ng_field(N, L, A, cosmo, fNL; seed=3)
+        dh_anti, _,    _  = generate_ng_field(N, L, A, cosmo, fNL; seed=3, anti=true)
+        @test dh_plus != dh_anti               # linear part flipped → different field
+        @test dh_plus != -dh_anti              # but not simply negated (quadratic term)
+    end
+
 end
 
 @testset "Phase 3: Poisson kernel" begin

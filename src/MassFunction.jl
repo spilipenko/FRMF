@@ -31,34 +31,50 @@ function R_from_mass(M::Float64, cosmo::CosmologyParams)
 end
 
 """
-    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator, nthreads,
-                 show_progress, verbose_memory) -> NamedTuple
+    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator, anti_generator,
+                 paired, nthreads, show_progress, verbose_memory) -> NamedTuple
 
-FRMF pipeline averaged over Nreal independent realizations.
+FRMF pipeline averaged over Nreal independent realizations (or pairs).
 
 Grid: N³ cells, box side L (h⁻¹ Mpc). Fields stored as Float32; physics integrals Float64.
-
 Smoothing radii: [3×cell_size, L/4] log-uniformly spaced (n_R points).
 Seeds: seed, seed+1, …, seed+Nreal-1.
 
-`generator` is a callable with signature
-    (N, L, A, cosmo; seed) -> (delta_hat, norm_factor, k_mag)
-that produces the density field in Fourier space.  Default: `generate_field` (Gaussian).
-To use a non-Gaussian field, pass a closure, e.g.:
+**Field generators**
+
+`generator` is a callable `(N, L, A, cosmo; seed) -> (delta_hat, norm_factor, k_mag)`.
+Default: `generate_field` (Gaussian). For non-Gaussian fields pass a closure, e.g.:
     generator = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,100.0; seed=seed)
+
+**Paired realizations (§5B)**
+
+Set `paired=true` to use the Angulo & Pontzen (2016) pairing technique: for each seed,
+both a + field and its anti-field are generated; statistics are averaged over the pair.
+This suppresses sample variance by ~4× at fixed computational cost.
+
+`Nreal` is the number of *pairs*; each pair costs two field evaluations.
+
+`anti_generator` specifies how the anti-field is produced:
+- `nothing` (default): anti-field = −δ⁺ in Fourier space.  Exact for Gaussian fields
+  (δ⁻ = −δ⁺) and for any generator that is linear in the white noise.
+- Callable with the same signature as `generator`: used for non-Gaussian fields where
+  the anti-field is not simply −δ⁺.  Example for local f_NL:
+      anti_generator = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=true)
+
+**Other options**
 
 `nthreads=1` runs serially. `nthreads>1` parallelises realizations over Julia threads
 (set JULIA_NUM_THREADS before starting Julia; each thread allocates its own field buffers).
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
-  - `f`                   mean exceedance fraction f(>M, z) over Nreal realizations
+  - `f`                   mean exceedance fraction f(>M, z) over Nreal realizations/pairs
   - `n`                   halo mass function dn/d ln M [h³ Mpc⁻³], central differences
   - `sigma_M`             σ_M (continuous integral, z=0)
   - `sigma_M_box`         σ_M integrating only box modes [k_min, k_Nyq]
   - `sigma_M_measured`    σ_M measured from smoothed field, averaged over realizations
-  - `s3_mean`             mean reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩² averaged over Nreal
-  - `s3_std`              sample std of S₃ across Nreal realizations (0 for Nreal=1)
+  - `s3_mean`             mean reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩²; pair-averaged when paired=true
+  - `s3_std`              sample std of S₃ across Nreal realizations/pairs (0 for Nreal=1)
   - `nu`                  ν = δ_c(z)/σ_M (continuous)
   - `A`, `dc`             normalization amplitude, δ_c(z)
   - `k_min`, `k_nyq`      IR and UV k-limits of this box
@@ -66,6 +82,8 @@ Returns NamedTuple with fields:
 function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                       n_R::Int=30, seed::Int=42, Nreal::Int=1,
                       generator=generate_field,
+                      anti_generator=nothing,
+                      paired::Bool=false,
                       nthreads::Int=1,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
@@ -84,15 +102,15 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     parallel = nthreads > 1
     nactive  = parallel ? Threads.nthreads() : 1
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal, threads=$nactive")
+    mode_str = paired ? "paired" : "unpaired"
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), threads=$nactive")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
     sigma_box_arr = [sigma_R_box(R, A, cosmo, k_min_box, k_nyq) for R in R_arr]
     nu_arr        = dc ./ sigma_arr
 
-    # Per-realization storage (rows = realizations, cols = smoothing scales).
-    # Each thread writes to its own row → no synchronization needed.
+    # Per-realization (or per-pair) storage; rows = realizations, cols = smoothing scales.
     f_per          = zeros(Float64, Nreal, n_R)
     sigma_meas_per = zeros(Float64, Nreal, n_R)
     s3_per         = zeros(Float64, Nreal, n_R)
@@ -100,16 +118,43 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
     function run_realization(r)
-        dh, norm, km = generator(N, L, A, cosmo; seed=seed + r - 1)
-        work_hat   = similar(dh)
+        dh_plus, norm, km = generator(N, L, A, cosmo; seed = seed + r - 1)
+
+        work_hat   = similar(dh_plus)
         delta_R    = Array{Float32}(undef, N, N, N)
         irfft_plan = plan_irfft(work_hat, N)
-        for (i, R) in enumerate(R_arr)
-            smooth_field_into!(delta_R, work_hat, dh, km, Float64(R), N, norm, irfft_plan)
-            f_per[r, i]          = exceedance_fraction(delta_R, dc)
-            sigma_meas_per[r, i] = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
-            s3_per[r, i]         = measure_skewness(delta_R)
+
+        if paired
+            # Anti-field: use anti_generator if provided, else negate delta_hat (exact for Gaussian).
+            dh_minus = if anti_generator !== nothing
+                anti_generator(N, L, A, cosmo; seed = seed + r - 1)[1]
+            else
+                -dh_plus
+            end
+
+            for (i, R) in enumerate(R_arr)
+                smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
+                f_p  = exceedance_fraction(delta_R, dc)
+                s3_p = measure_skewness(delta_R)
+                σ_p  = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+
+                smooth_field_into!(delta_R, work_hat, dh_minus, km, Float64(R), N, norm, irfft_plan)
+                f_m  = exceedance_fraction(delta_R, dc)
+                s3_m = measure_skewness(delta_R)
+
+                f_per[r, i]          = (f_p + f_m) / 2
+                sigma_meas_per[r, i] = σ_p          # σ is even under δ → −δ
+                s3_per[r, i]         = (s3_p + s3_m) / 2
+            end
+        else
+            for (i, R) in enumerate(R_arr)
+                smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
+                f_per[r, i]          = exceedance_fraction(delta_R, dc)
+                sigma_meas_per[r, i] = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+                s3_per[r, i]         = measure_skewness(delta_R)
+            end
         end
+
         show_progress && next!(prog)
     end
 
