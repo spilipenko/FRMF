@@ -31,7 +31,7 @@ function R_from_mass(M::Float64, cosmo::CosmologyParams)
 end
 
 """
-    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator, anti_generator,
+    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator,
                  paired, nthreads, show_progress, verbose_memory) -> NamedTuple
 
 FRMF pipeline averaged over Nreal independent realizations (or pairs).
@@ -39,6 +39,18 @@ FRMF pipeline averaged over Nreal independent realizations (or pairs).
 Grid: N³ cells, box side L (h⁻¹ Mpc). Fields stored as Float32; physics integrals Float64.
 Smoothing radii: [3×cell_size, L/4] log-uniformly spaced (n_R points).
 Seeds: seed, seed+1, …, seed+Nreal-1.
+
+**Redshift**
+
+`z` may be a scalar `Float64` or an `AbstractVector` of redshifts.  When a vector is
+given the expensive field generation and top-hat smoothing are performed only once; only
+the cheap exceedance-fraction threshold `δ_c(z)` is evaluated per redshift.
+
+- Scalar z: all returned arrays are 1-D (length n_R) — same as before.
+- Vector z: z-dependent fields (`f`, `n`, `n_std`, `nu`, `dc`) are 2-D matrices
+  of shape (n_R, n_z); z-independent fields (`R`, `M`, `sigma_M`, `sigma_M_box`,
+  `sigma_M_measured`, `s3_mean`, `s3_std`) remain 1-D. The NamedTuple also gains
+  a `z` field containing the input redshift array.
 
 **Field generators**
 
@@ -75,17 +87,22 @@ Returns NamedTuple with fields:
   - `sigma_M_measured`    σ_M measured from smoothed field, averaged over realizations
   - `s3_mean`             mean reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩²; pair-averaged when paired=true
   - `s3_std`              sample std of S₃ across Nreal realizations/pairs (0 for Nreal=1)
-  - `nu`                  ν = δ_c(z)/σ_M (continuous)
-  - `A`, `dc`             normalization amplitude, δ_c(z)
+  - `nu`                  ν = δ_c(z)/σ_M (continuous); 2-D (n_R × n_z) when z is a vector
+  - `A`, `dc`             normalization amplitude, δ_c(z); `dc` is a vector when z is a vector
+  - `z`                   redshift array (only present when z input is a vector)
   - `k_min`, `k_nyq`      IR and UV k-limits of this box
 """
-function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
+function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                       n_R::Int=30, seed::Int=42, Nreal::Int=1,
                       generator=generate_field,
                       paired::Bool=false,
                       nthreads::Int=1,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
+
+    scalar_z = !(z isa AbstractVector)
+    z_arr    = scalar_z ? [Float64(z)] : Float64.(z)
+    n_z      = length(z_arr)
 
     cell_size = L / N
     R_min = 3.0 * cell_size
@@ -95,22 +112,23 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     R_arr = exp.(range(log(R_min), log(R_max), length=n_R))
 
     A         = normalize_amplitude(cosmo)
-    dc        = delta_c(z, cosmo)
+    dc_arr    = [delta_c(zi, cosmo) for zi in z_arr]
     k_min_box = 2π / L
     k_nyq     = π * N / L
 
     parallel = nthreads > 1
     nactive  = parallel ? Threads.nthreads() : 1
     mode_str = paired ? "paired" : "unpaired"
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), threads=$nactive")
+    z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, threads=$nactive")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
     sigma_box_arr = [sigma_R_box(R, A, cosmo, k_min_box, k_nyq) for R in R_arr]
-    nu_arr        = dc ./ sigma_arr
 
-    # Per-realization (or per-pair) storage; rows = realizations, cols = smoothing scales.
-    f_per          = zeros(Float64, Nreal, n_R)
+    # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
+    # sigma_meas and s3 are z-independent: (Nreal, n_R).
+    f_per          = zeros(Float64, Nreal, n_R, n_z)
     sigma_meas_per = zeros(Float64, Nreal, n_R)
     s3_per         = zeros(Float64, Nreal, n_R)
 
@@ -128,22 +146,26 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
             for (i, R) in enumerate(R_arr)
                 smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
-                f_p  = exceedance_fraction(delta_R, dc)
                 s3_p = measure_skewness(delta_R)
                 σ_p  = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+                f_p  = [exceedance_fraction(delta_R, dc) for dc in dc_arr]
 
                 smooth_field_into!(delta_R, work_hat, dh_minus, km, Float64(R), N, norm, irfft_plan)
-                f_m  = exceedance_fraction(delta_R, dc)
                 s3_m = measure_skewness(delta_R)
+                f_m  = [exceedance_fraction(delta_R, dc) for dc in dc_arr]
 
-                f_per[r, i]          = (f_p + f_m) / 2
+                for j in 1:n_z
+                    f_per[r, i, j] = (f_p[j] + f_m[j]) / 2
+                end
                 sigma_meas_per[r, i] = σ_p          # σ is even under δ → −δ
                 s3_per[r, i]         = (s3_p + s3_m) / 2
             end
         else
             for (i, R) in enumerate(R_arr)
                 smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
-                f_per[r, i]          = exceedance_fraction(delta_R, dc)
+                for j in 1:n_z
+                    f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
+                end
                 sigma_meas_per[r, i] = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
                 s3_per[r, i]         = measure_skewness(delta_R)
             end
@@ -162,30 +184,33 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
         end
     end
 
-    f_arr          = vec(mean(f_per,          dims=1))
+    # f_arr: (n_R, n_z); sigma/s3: (n_R,)
+    f_arr          = dropdims(mean(f_per,          dims=1), dims=1)
     sigma_meas_arr = vec(mean(sigma_meas_per, dims=1))
     s3_mean_arr    = vec(mean(s3_per,         dims=1))
     s3_std_arr     = Nreal > 1 ?
         vec(std(s3_per; dims=1, corrected=true)) :
         zeros(Float64, n_R)
 
-    # n(M) = -2 ρ̄_m/M × ∂f/∂ln M via central differences in ln M, per realization.
-    # Finite differences commute with averaging, so mean(n_per) == n from mean(f).
+    # n(M,z) = -2 ρ̄_m/M × ∂f/∂ln M via central differences. n_per: (Nreal, n_R, n_z).
     lnM   = log.(M_arr)
     rho_m = rho_bar_m(cosmo)
-    n_per = zeros(Float64, Nreal, n_R)
-    for r in 1:Nreal
+    n_per = zeros(Float64, Nreal, n_R, n_z)
+    for r in 1:Nreal, j in 1:n_z
         for i in 2:n_R-1
-            df_dlnM      = (f_per[r, i+1] - f_per[r, i-1]) / (lnM[i+1] - lnM[i-1])
-            n_per[r, i]  = -2rho_m / M_arr[i] * df_dlnM
+            df_dlnM        = (f_per[r, i+1, j] - f_per[r, i-1, j]) / (lnM[i+1] - lnM[i-1])
+            n_per[r, i, j] = -2rho_m / M_arr[i] * df_dlnM
         end
-        n_per[r, 1]   = -2rho_m / M_arr[1]   * (f_per[r, 2]     - f_per[r, 1])     / (lnM[2]     - lnM[1])
-        n_per[r, n_R] = -2rho_m / M_arr[n_R] * (f_per[r, n_R]   - f_per[r, n_R-1]) / (lnM[n_R]   - lnM[n_R-1])
+        n_per[r, 1,   j] = -2rho_m / M_arr[1]   * (f_per[r, 2,   j] - f_per[r, 1,   j]) / (lnM[2]   - lnM[1])
+        n_per[r, n_R, j] = -2rho_m / M_arr[n_R] * (f_per[r, n_R, j] - f_per[r, n_R-1, j]) / (lnM[n_R] - lnM[n_R-1])
     end
-    n_arr     = vec(mean(n_per, dims=1))
+    n_arr     = dropdims(mean(n_per, dims=1), dims=1)   # (n_R, n_z)
     n_std_arr = Nreal > 1 ?
-        vec(std(n_per; dims=1, corrected=true)) :
-        zeros(Float64, n_R)
+        dropdims(std(n_per; dims=1, corrected=true), dims=1) :
+        zeros(Float64, n_R, n_z)
+
+    # nu: (n_R, n_z)
+    nu_arr = [dc_arr[j] / sigma_arr[i] for i in 1:n_R, j in 1:n_z]
 
     if verbose_memory
         GC.gc()
@@ -193,12 +218,24 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                 "$(round(Sys.maxrss()/1024^2, digits=1)) MiB peak RSS")
     end
 
-    return (R=R_arr, M=M_arr, f=f_arr, n=n_arr, n_std=n_std_arr,
-            sigma_M=sigma_arr, sigma_M_box=sigma_box_arr,
-            sigma_M_measured=sigma_meas_arr,
-            s3_mean=s3_mean_arr, s3_std=s3_std_arr,
-            nu=nu_arr, A=A, dc=dc,
-            k_min=k_min_box, k_nyq=k_nyq)
+    # Scalar z: squeeze z-dimension for backward compatibility.
+    if scalar_z
+        return (R=R_arr, M=M_arr,
+                f=f_arr[:,1], n=n_arr[:,1], n_std=n_std_arr[:,1],
+                sigma_M=sigma_arr, sigma_M_box=sigma_box_arr,
+                sigma_M_measured=sigma_meas_arr,
+                s3_mean=s3_mean_arr, s3_std=s3_std_arr,
+                nu=nu_arr[:,1], A=A, dc=dc_arr[1],
+                k_min=k_min_box, k_nyq=k_nyq)
+    else
+        return (R=R_arr, M=M_arr, z=z_arr,
+                f=f_arr, n=n_arr, n_std=n_std_arr,
+                sigma_M=sigma_arr, sigma_M_box=sigma_box_arr,
+                sigma_M_measured=sigma_meas_arr,
+                s3_mean=s3_mean_arr, s3_std=s3_std_arr,
+                nu=nu_arr, A=A, dc=dc_arr,
+                k_min=k_min_box, k_nyq=k_nyq)
+    end
 end
 
 end # module

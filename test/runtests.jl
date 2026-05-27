@@ -308,3 +308,42 @@ end
     @test dh_p ≠ dh_a           # anti-field differs from plus field
     @test dh_p ≠ -dh_a          # not a simple negation (NG correction survives)
 end
+
+@testset "compute_frmf multi-z" begin
+    N, L = 32, 30.0
+    z_vec = [0.0, 0.5, 1.0]
+
+    res_vec = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
+    res_sc0 = compute_frmf(N, L, 0.0,   cosmo; n_R=8, seed=1, Nreal=1)
+    res_sc1 = compute_frmf(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
+
+    # Vector z → 2D arrays for z-dependent fields
+    @test size(res_vec.f)     == (8, 3)
+    @test size(res_vec.n)     == (8, 3)
+    @test size(res_vec.n_std) == (8, 3)
+    @test size(res_vec.nu)    == (8, 3)
+    @test length(res_vec.dc)  == 3
+    @test res_vec.z           == z_vec
+
+    # z-independent fields remain 1D
+    @test length(res_vec.R)                == 8
+    @test length(res_vec.sigma_M)          == 8
+    @test length(res_vec.sigma_M_measured) == 8
+    @test length(res_vec.s3_mean)          == 8
+
+    # Scalar z → 1D arrays (backward compat); no z field
+    @test length(res_sc0.f)  == 8
+    @test length(res_sc0.n)  == 8
+    @test !haskey(res_sc0 |> pairs |> Dict, :z)
+
+    # Multi-z column matches same scalar z run (identical field, same seed)
+    @test res_vec.f[:, 1] ≈ res_sc0.f
+    @test res_vec.f[:, 3] ≈ res_sc1.f
+    @test res_vec.n[:, 1] ≈ res_sc0.n
+    @test res_vec.n[:, 3] ≈ res_sc1.n
+
+    # Nreal=2 paired multi-z: n_std non-zero, shapes correct
+    res2 = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
+    @test size(res2.n_std) == (8, 3)
+    @test all(res2.n_std .>= 0)
+end
