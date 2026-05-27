@@ -150,10 +150,10 @@ The PS mass function is expressed as number per comoving volume per unit $\ln M$
 
 ### 5.1 Physical Idea
 
-The fraction of mass in halos with mass $> M$ at redshift $z$ equals the fraction of volume where the linear density field smoothed on scale $R(M)$ exceeds the collapse threshold $\delta_c(z)$. For a Gaussian field this reproduces the Press-Schechter formula exactly:
-$$f(> M, z) = \frac{1}{2}\,\mathrm{erfc}\!\left(\frac{\delta_c(z)}{\sqrt{2}\,\sigma_M}\right)$$
+The fraction of mass in halos with mass $> M$ at redshift $z$ is taken in PS to be **twice** the fraction of volume where the linear density field smoothed on scale $R(M)$ exceeds the collapse threshold $\delta_c(z)$. The factor of 2 ensures that the total mass fraction in halos approaches 100% as $M \to 0$ (equivalently $\sigma_M \to \infty$), reflecting the assumption that all matter ultimately resides in some halo. For a Gaussian field:
+$$f(> M, z) = \mathrm{erfc}\!\left(\frac{\delta_c(z)}{\sqrt{2}\,\sigma_M}\right)$$
 
-The FRMF measures $f(>M,z)$ directly by counting grid cells, then differentiates numerically to obtain $n(M,z)$.
+The FRMF measures $f(>M,z)$ directly by counting grid cells (and multiplying by 2), then differentiates numerically to obtain $n(M,z)$.
 
 ### 5.2 Grid Setup
 
@@ -201,8 +201,8 @@ Both $\sqrt{P(k)}$ and $W(kR)$ are radial functions of $k = |\mathbf{k}|$; they 
 For each $R$, the exceedance fraction at redshift $z$:
 $$\hat f(R, z) = \frac{1}{N^3} \sum_{\mathbf{x}} \mathbf{1}[\delta_R(\mathbf{x}) > \delta_c(z)]$$
 
-Repeat over $N_\mathrm{real}$ independent realizations (different white noise seeds) and average:
-$$f(R, z) = \left\langle \hat f(R, z) \right\rangle_{N_\mathrm{real}}$$
+Repeat over $N_\mathrm{real}$ independent realizations (different white noise seeds), average, and multiply by 2:
+$$f(R, z) = 2\left\langle \hat f(R, z) \right\rangle_{N_\mathrm{real}}$$
 
 The corresponding halo mass is $M = (4/3)\pi\bar\rho_m R^3$.
 
@@ -231,6 +231,88 @@ $$\sigma_f \sim \sqrt{f(1-f) / N^3}$$
 
 For rare objects ($f \ll 1$, high-mass tail), the Poisson noise is large. Use $N_\mathrm{real}$ independent realizations:
 $$\sigma_f^\mathrm{ensemble} \sim \sqrt{f / (N^3 \cdot N_\mathrm{real})}$$
+
+---
+
+## 5B. Paired Realizations for Variance Suppression
+
+This section specifies how to implement the **pairing technique** (Angulo & Pontzen 2016) within the FRMF framework. The goal is a dedicated numerical experiment that tests whether pairing suppresses the sample variance of the FRMF mass function and by how much, while verifying that the PNG non-Gaussian signal is preserved.
+
+### 5B.1 Concept
+
+In the standard FRMF ensemble (§5.5), variance is reduced by averaging over $N_\mathrm{real}$ independent white-noise draws. The pairing technique instead pairs each white-noise draw $\eta$ with its sign-flipped counterpart $-\eta$ and averages the two FRMF results. The theoretical expectation is:
+
+- **Variance suppression**: the leading-order sample-variance term in any statistic is odd under $\eta \to -\eta$ and therefore cancels in the pair average. For the HMF, the expected improvement is roughly $\sim4\times$ fewer realizations needed for the same noise level.
+- **Signal preservation**: the non-Gaussian HMF enhancement from $f_\mathrm{NL}$ is even under $\eta \to -\eta$ (the PNG correction $f_\mathrm{NL}(\phi_G^2 - \sigma_\phi^2)$ is invariant under $\phi_G \to -\phi_G$) and is therefore unchanged in the pair average.
+
+### 5B.2 Paired Field Generation
+
+Given a white-noise array $\eta$ (drawn once), the two paired density fields are constructed as follows.
+
+**Gaussian case (Phase 1/2):**
+
+$$\delta^+(\mathbf{x}) = \mathrm{IFFT}\!\left[\hat\eta(\mathbf{k})\sqrt{P(k)}\right] \cdot \frac{N^{3/2}}{L^{3/2}}, \qquad \delta^-(\mathbf{x}) = -\delta^+(\mathbf{x})$$
+
+The paired average of any statistic $S$ is $[S[\delta^+] + S[\delta^-]]/2$.
+
+**PNG case (Phases 3–5):**
+
+Starting from $\hat\phi_G(\mathbf{k}) = \hat\eta(\mathbf{k})\sqrt{P_\Phi(k)}$ and $\hat\phi_G^-(\mathbf{k}) = -\hat\phi_G(\mathbf{k})$:
+
+$$\Phi^+(\mathbf{x}) = \phi_G(\mathbf{x}) + f_\mathrm{NL}\bigl[\phi_G^2(\mathbf{x}) - \langle\phi_G^2\rangle\bigr]$$
+$$\Phi^-(\mathbf{x}) = -\phi_G(\mathbf{x}) + f_\mathrm{NL}\bigl[\phi_G^2(\mathbf{x}) - \langle\phi_G^2\rangle\bigr]$$
+
+Note that $\phi_G^2(\mathbf{x})$ and $\langle\phi_G^2\rangle$ are identical in both potentials — only the linear Gaussian part flips sign. Convert each potential to a density field via the Poisson kernel (§7.1) and proceed with smoothing and threshold counting as in §5.4–5.6.
+
+For running $f_\mathrm{NL}(k)$ models (Phases 4–5), the correction is $\hat\phi_\mathrm{corr}^\pm(\mathbf{k}) = F(k)\,\widehat{(\phi_G^\pm)^2}(\mathbf{k})$. Since $(\phi_G^-)^2 = (-\phi_G)^2 = \phi_G^2$, the correction is the same for both members of the pair, and the algorithm is identical.
+
+### 5B.3 Algorithm
+
+For each pairing trial $i = 1, \ldots, N_\mathrm{pairs}$:
+
+1. Draw white noise $\eta^{(i)} \sim \mathcal{N}(0,1)^{N^3}$ (one RNG seed).
+2. Generate $\Phi^+$ and $\Phi^-$ from $\eta^{(i)}$ and $-\eta^{(i)}$ respectively, following the PNG field generation pipeline (§8.2 for constant $f_\mathrm{NL}$, §9.3 for running, §11.2 for general $F(k)$).
+3. For each: apply Poisson kernel → smooth with top-hat at each $R$ → compute exceedance fraction $\hat f^\pm(R, z)$.
+4. Form the pair average: $\hat f^\mathrm{pair}(R, z) = [\hat f^+(R, z) + \hat f^-(R, z)]/2$.
+5. Differentiate to obtain $n^\mathrm{pair}(M, z)$ (§5.6).
+
+Repeat for $N_\mathrm{pairs}$ independent seeds. The final estimate and its variance are:
+$$\bar n^\mathrm{pair}(M) = \frac{1}{N_\mathrm{pairs}}\sum_{i=1}^{N_\mathrm{pairs}} n_i^\mathrm{pair}(M)$$
+$$\mathrm{Var}^\mathrm{pair}(M) = \frac{1}{N_\mathrm{pairs}(N_\mathrm{pairs}-1)}\sum_{i=1}^{N_\mathrm{pairs}}\bigl[n_i^\mathrm{pair}(M) - \bar n^\mathrm{pair}(M)\bigr]^2$$
+
+### 5B.4 Comparison Benchmark
+
+For each value of $N_\mathrm{pairs}$, also run an unpaired ensemble of $2N_\mathrm{pairs}$ independent random realizations and compute:
+
+$$\mathrm{Var}^\mathrm{rand}(M) = \frac{1}{2N_\mathrm{pairs}(2N_\mathrm{pairs}-1)}\sum_{j=1}^{2N_\mathrm{pairs}}\bigl[n_j(M) - \bar n^\mathrm{rand}(M)\bigr]^2$$
+
+This uses the same total computational cost (number of FRMF evaluations) as the paired ensemble. The **variance suppression factor** is:
+$$\mathrm{VSF}(M) = \frac{\mathrm{Var}^\mathrm{rand}(M)}{\mathrm{Var}^\mathrm{pair}(M)}$$
+
+The theoretical expectation is VSF $\approx 4$ for the HMF (from Angulo & Pontzen 2016, who validated this for Gaussian ICs). A VSF $> 1$ confirms that pairing is beneficial; VSF $\approx 1$ in the high-mass Poisson-noise tail is expected (Poisson shot noise is not reduced by pairing).
+
+### 5B.5 Signal Preservation Check
+
+For the PNG case, verify that pairing does not bias the non-Gaussian signal. Compute the ratio:
+
+$$R^\mathrm{pair}(M) = \frac{\bar n^\mathrm{pair}_\mathrm{NG}(M)}{\bar n^\mathrm{pair}_\mathrm{G}(M)}$$
+
+where the numerator uses PNG fields ($f_\mathrm{NL} \neq 0$) and the denominator uses Gaussian fields ($f_\mathrm{NL} = 0$), both with the same white-noise seeds and pairing structure. Compare $R^\mathrm{pair}(M)$ against the same ratio from the unpaired ensemble $R^\mathrm{rand}(M)$ and against the analytical predictions (§10). The two ratios should agree within noise, confirming that pairing neither enhances nor suppresses the PNG signal.
+
+Additionally, measure the reduced skewness directly from the paired realizations (as in §12.4) and confirm it equals the analytical value $6f_\mathrm{NL}I(R)/\sigma_R^4$ — this is a clean test that the even part of the field (which carries the PNG signal) is unaffected by the sign flip.
+
+### 5B.6 Suggested Parameter Choices
+
+| Parameter | Suggested values |
+|---|---|
+| $N$ | 256 or 512 |
+| $L$ | $500\,h^{-1}$ Mpc |
+| $z$ | 0 |
+| $f_\mathrm{NL}$ | $0, \pm 50, \pm 100$ (constant) |
+| $N_\mathrm{pairs}$ | 50–200 (enough to estimate VSF to $\sim 10\%$) |
+| Mass range | $10^{13}$–$10^{15}\,h^{-1}M_\odot$ |
+
+Run at $z = 0$ first. The VSF may be mass-dependent: it is expected to be larger in the well-sampled intermediate-mass regime and to approach 1 in the rare-halo tail where Poisson noise dominates.
 
 ---
 
@@ -587,6 +669,7 @@ This should match the analytical integrals $6f_\mathrm{NL} I(R)/\sigma_R^4$ (Pha
 | 3 | + $f_\mathrm{NL}$ | $\Phi_\mathrm{NG} = \phi_G + f_\mathrm{NL}(\phi_G^2 - \langle\phi_G^2\rangle)$ | $R(M,z)$ vs LV/MVJ/Grossi |
 | 4 | + $F(k) = $ tanh model | $\hat\phi_\mathrm{corr} = F(k)\widehat{\phi_G^2}$, IFFT, add to $\phi_G$ | $R(M,z)$ vs Baldi |
 | 5 | + arbitrary $F(k)$ | Same as Phase 4 with general $F(k)$ | $R(M,z)$ for any local model |
+| 5B | + pairing | $\Phi^\pm$ from $\pm\eta$, same $f_\mathrm{NL}(\phi_G^2-\langle\phi_G^2\rangle)$; average pair HMFs | VSF$(M)$, signal preservation check |
 
 ---
 

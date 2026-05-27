@@ -104,8 +104,34 @@ function smooth_field(delta_hat::Array{ComplexF32,3}, k_mag::Array{Float32,3},
     return delta_R
 end
 
+# Zero-pad rfft output from N³ → (2N)³ grid, copying low-k modes only (Nyquist excluded).
+# dim 1 (rfftfreq kx): indices 1:N÷2+1 are the only non-zero modes.
+# dim 2/3 (fftfreq ky/kz): positive 1:N÷2, negative N÷2+2:N → 2N-N÷2+2:2N.
+function _zeropad_rfft(X::Array{ComplexF32,3}, N::Int)
+    n = N ÷ 2
+    M = 2N
+    Y = zeros(ComplexF32, N+1, M, M)   # N+1 = M÷2+1 as required by irfft(_, M)
+    Y[1:n+1, 1:n,       1:n      ] .= X[1:n+1, 1:n,   1:n  ]
+    Y[1:n+1, 1:n,       M-n+2:M  ] .= X[1:n+1, 1:n,   n+2:N]
+    Y[1:n+1, M-n+2:M,   1:n      ] .= X[1:n+1, n+2:N, 1:n  ]
+    Y[1:n+1, M-n+2:M,   M-n+2:M  ] .= X[1:n+1, n+2:N, n+2:N]
+    return Y
+end
+
+# Truncate rfft output from (2N)³ → N³ grid (reverse of _zeropad_rfft).
+function _truncate_rfft(Y::Array{ComplexF32,3}, N::Int)
+    n = N ÷ 2
+    M = 2N
+    X = zeros(ComplexF32, n+1, N, N)
+    X[1:n+1, 1:n,   1:n  ] .= Y[1:n+1, 1:n,       1:n      ]
+    X[1:n+1, 1:n,   n+2:N] .= Y[1:n+1, 1:n,       M-n+2:M  ]
+    X[1:n+1, n+2:N, 1:n  ] .= Y[1:n+1, M-n+2:M,   1:n      ]
+    X[1:n+1, n+2:N, n+2:N] .= Y[1:n+1, M-n+2:M,   M-n+2:M  ]
+    return X
+end
+
 """
-    generate_ng_field(N, L, A, cosmo, fNL; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
+    generate_ng_field(N, L, A, cosmo, fNL; seed=42, anti=false, zero_pad=false) -> (delta_hat, norm_factor, k_mag)
 
 Non-Gaussian density field from the local f_NL model (§8.2 of FRMF_project.md).
 Returns same shape and signature as `generate_field`; fNL=0 is algebraically identical
@@ -119,9 +145,13 @@ Pipeline:
 Set `anti=true` to generate the paired anti-field (§5B.2):
   Φ⁻(x) = −φ_G(x) + f_NL [φ_G²(x) − ⟨φ_G²⟩]
 Only the linear Gaussian part flips sign; the quadratic correction is unchanged.
+
+Set `zero_pad=true` to zero-pad φ̂_G to a (2N)³ grid before the real-space squaring,
+then truncate back. This suppresses aliasing from the φ_G² convolution at the cost of
+8× memory and ~8× compute for the NG correction step.
 """
 function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
-                            seed::Int=42, anti::Bool=false)
+                            seed::Int=42, anti::Bool=false, zero_pad::Bool=false)
     rng = MersenneTwister(seed)
     eta = randn(rng, Float32, N, N, N)
     eta_hat = rfft(eta)
@@ -142,20 +172,30 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
 
     # Step 2: real-space φ_G and local f_NL correction.
     # anti=true flips only the linear part (§5B.2): Φ⁻ = −φ_G + f_NL(φ_G² − ⟨φ_G²⟩)
-    phi_G = irfft(phi_hat, N) .* norm_factor
-    phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
-    linear = anti ? -phi_G : phi_G
-    Phi_NG = linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)
+    # zero_pad=true: pad to (2N)³ before squaring to suppress aliasing from φ_G²;
+    # norm is 8×norm_factor because irfft on 2N grid divides by (2N)³ = 8N³.
+    if zero_pad
+        phi_G = irfft(_zeropad_rfft(phi_hat, N), 2N) .* Float32(8.0 * Float64(N)^1.5 / L^1.5)
+        phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
+        linear = anti ? -phi_G : phi_G
+        Phi_NG_hat_N = _truncate_rfft(rfft(linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)), N)
+        norm_step3 = 8f0 * norm_factor
+    else
+        phi_G = irfft(phi_hat, N) .* norm_factor
+        phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
+        linear = anti ? -phi_G : phi_G
+        Phi_NG_hat_N = rfft(linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean))
+        norm_step3 = norm_factor
+    end
 
-    # Step 3: FFT Φ_NG and apply Poisson kernel to get δ̂_NG in "internal" units
-    Phi_NG_hat = rfft(Phi_NG)
+    # Step 3: apply Poisson kernel to get δ̂_NG in "internal" units
     delta_hat = similar(phi_hat)
     @inbounds for i in eachindex(k_mag)
         k = Float64(k_mag[i])
         if k == 0.0
             delta_hat[i] = zero(ComplexF32)
         else
-            delta_hat[i] = Float32(poisson_kernel(k, cosmo)) * Phi_NG_hat[i] / norm_factor
+            delta_hat[i] = Float32(poisson_kernel(k, cosmo)) * Phi_NG_hat_N[i] / norm_step3
         end
     end
 

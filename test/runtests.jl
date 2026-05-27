@@ -268,3 +268,35 @@ end
     # Use fNL=1e6 to reliably trigger breakdown
     @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
 end
+
+@testset "Phase 3: zero-padding in generate_ng_field" begin
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+
+    # fNL=0: zero_pad should give same sigma as non-padded (linear pipeline, same modes)
+    dh_ng,     _, km = generate_ng_field(N, L, A, cosmo, 0.0; seed=5)
+    dh_ng_pad, _, _  = generate_ng_field(N, L, A, cosmo, 0.0; seed=5, zero_pad=true)
+    delta_np  = smooth_field(dh_ng,     km, 8.0, N, L)
+    delta_pad = smooth_field(dh_ng_pad, km, 8.0, N, L)
+    sigma_np  = sqrt(sum(x -> Float64(x)^2, delta_np)  / length(delta_np))
+    sigma_pad = sqrt(sum(x -> Float64(x)^2, delta_pad) / length(delta_pad))
+    @test sigma_pad ≈ sigma_np rtol=0.02   # Nyquist modes zeroed by truncation → ~1% diff
+
+    # fNL≠0: output is finite and valid
+    dh_pad, _, _ = generate_ng_field(N, L, A, cosmo, 100.0; seed=5, zero_pad=true)
+    @test all(isfinite, real.(dh_pad))
+    @test all(isfinite, imag.(dh_pad))
+
+    # fNL≠0: zero_pad changes S3 (aliasing suppressed → different value)
+    dh_nopad, _, km2 = generate_ng_field(N, L, A, cosmo, 500.0; seed=5)
+    dh_zpad,  _, _   = generate_ng_field(N, L, A, cosmo, 500.0; seed=5, zero_pad=true)
+    s3_nopad = measure_skewness(smooth_field(dh_nopad, km2, 8.0, N, L))
+    s3_zpad  = measure_skewness(smooth_field(dh_zpad,  km2, 8.0, N, L))
+    @test s3_nopad ≠ s3_zpad   # aliasing correction changes the result
+
+    # anti + zero_pad: linear part flips, quadratic does not (same as non-padded logic)
+    dh_p, _, _ = generate_ng_field(N, L, A, cosmo, 100.0; seed=5, zero_pad=true)
+    dh_a, _, _ = generate_ng_field(N, L, A, cosmo, 100.0; seed=5, zero_pad=true, anti=true)
+    @test dh_p ≠ dh_a           # anti-field differs from plus field
+    @test dh_p ≠ -dh_a          # not a simple negation (NG correction survives)
+end
