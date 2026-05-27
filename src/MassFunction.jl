@@ -54,12 +54,11 @@ This suppresses sample variance by ~4× at fixed computational cost.
 
 `Nreal` is the number of *pairs*; each pair costs two field evaluations.
 
-`anti_generator` specifies how the anti-field is produced:
-- `nothing` (default): anti-field = −δ⁺ in Fourier space.  Exact for Gaussian fields
-  (δ⁻ = −δ⁺) and for any generator that is linear in the white noise.
-- Callable with the same signature as `generator`: used for non-Gaussian fields where
-  the anti-field is not simply −δ⁺.  Example for local f_NL:
-      anti_generator = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=true)
+When `paired=true` the anti-field is produced by calling
+    generator(N, L, A, cosmo; seed=seed+r-1, anti=true)
+so the generator must accept an `anti::Bool=false` keyword.  The built-in generators
+`generate_field` and `generate_ng_field` both support it.  For a custom closure:
+    gen = (N,L,A,c; seed=42, anti=false) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=anti)
 
 **Other options**
 
@@ -82,7 +81,6 @@ Returns NamedTuple with fields:
 function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                       n_R::Int=30, seed::Int=42, Nreal::Int=1,
                       generator=generate_field,
-                      anti_generator=nothing,
                       paired::Bool=false,
                       nthreads::Int=1,
                       show_progress::Bool=false,
@@ -125,12 +123,7 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
         irfft_plan = plan_irfft(work_hat, N)
 
         if paired
-            # Anti-field: use anti_generator if provided, else negate delta_hat (exact for Gaussian).
-            dh_minus = if anti_generator !== nothing
-                anti_generator(N, L, A, cosmo; seed = seed + r - 1)[1]
-            else
-                -dh_plus
-            end
+            dh_minus, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
 
             for (i, R) in enumerate(R_arr)
                 smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)

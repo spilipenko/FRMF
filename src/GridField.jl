@@ -32,7 +32,7 @@ function make_k_grid(N::Int, L::Float64)
 end
 
 """
-    generate_field(N, L, A, cosmo; seed=42) -> (delta_hat, norm_factor, k_mag)
+    generate_field(N, L, A, cosmo; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
 
 Gaussian random density field in Fourier space (ComplexF32, shape N÷2+1 × N × N).
 
@@ -42,8 +42,10 @@ Pipeline:
 k=0 mode set to zero (zero mean). Apply `norm_factor = N^{3/2}/L^{3/2}` after irfft
 to recover δ(x) with Var[δ_R] = σ_R². Also returns k_mag (Float32) to avoid
 recomputing it in the caller.
+
+Set `anti=true` to return the paired anti-field −δ̂ (§5B.2).
 """
-function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42)
+function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42, anti::Bool=false)
     rng = MersenneTwister(seed)
     eta = randn(rng, Float32, N, N, N)
     delta_hat = rfft(eta)                  # ComplexF32, shape (N÷2+1, N, N)
@@ -58,7 +60,7 @@ function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42)
     end
 
     norm_factor = Float32(Float64(N)^1.5 / L^1.5)
-    return delta_hat, norm_factor, k_mag
+    return anti ? (-delta_hat, norm_factor, k_mag) : (delta_hat, norm_factor, k_mag)
 end
 
 """

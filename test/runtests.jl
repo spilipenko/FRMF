@@ -161,19 +161,22 @@ cosmo = planck2015()
         @test all(rp2.s3_std  .== 0.0)  # both pairs give s3=0, so std=0 too
         @test rp1.f != rp2.f            # different number of pairs → different f
 
-        # PNG paired with anti_generator: signal preserved (s3_mean ≠ 0)
+        # PNG paired via single generator with anti kwarg: signal preserved (s3_mean ≠ 0)
         fNL = 100.0
-        gen_ng  = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed)
-        anti_ng = (N,L,A,c; seed=42) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=true)
-        rp_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true,
-                             generator=gen_ng, anti_generator=anti_ng)
+        gen_ng = (N,L,A,c; seed=42, anti=false) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=anti)
+        rp_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true, generator=gen_ng)
         @test length(rp_ng.M) == length(rp1.M)
         @test !all(rp_ng.s3_mean .== 0.0)   # PNG signal survives pairing
 
-        # anti=true field in generate_ng_field differs from positive field
+        # generate_field anti=true returns exact negation
         A = normalize_amplitude(cosmo)
-        dh_plus, norm, km = generate_ng_field(N, L, A, cosmo, fNL; seed=3)
-        dh_anti, _,    _  = generate_ng_field(N, L, A, cosmo, fNL; seed=3, anti=true)
+        dh_g, _, _ = generate_field(N, L, A, cosmo; seed=3)
+        dh_g_anti, _, _ = generate_field(N, L, A, cosmo; seed=3, anti=true)
+        @test dh_g_anti == -dh_g
+
+        # generate_ng_field anti=true flips linear part only (not a simple negation)
+        dh_plus, _, _ = generate_ng_field(N, L, A, cosmo, fNL; seed=3)
+        dh_anti, _, _ = generate_ng_field(N, L, A, cosmo, fNL; seed=3, anti=true)
         @test dh_plus != dh_anti               # linear part flipped → different field
         @test dh_plus != -dh_anti              # but not simply negated (quadratic term)
     end
