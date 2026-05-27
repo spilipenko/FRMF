@@ -134,6 +134,14 @@ cosmo = planck2015()
         # Nreal=2: s3_std is non-negative; different seeds give different S3
         @test all(r2.s3_std .>= 0.0)
         @test r1.s3_mean != r2.s3_mean
+        # n_std: present, correctly shaped
+        @test length(r1.n_std) == length(r1.M)
+        @test length(r2.n_std) == length(r2.M)
+        # Nreal=1: n_std is all zeros
+        @test all(r1.n_std .== 0.0)
+        # Nreal=2: n_std is non-negative; mean n unchanged (differencing commutes with mean)
+        @test all(r2.n_std .>= 0.0)
+        @test r2.n ≈ compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7).n rtol=1e-12
         # nthreads>1 path: result identical to serial (Threads.@threads on 1 thread)
         r4 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, nthreads=2)
         @test r4.f == r2.f

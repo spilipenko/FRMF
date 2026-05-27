@@ -69,6 +69,7 @@ Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
   - `f`                   mean exceedance fraction f(>M, z) over Nreal realizations/pairs
   - `n`                   halo mass function dn/d ln M [h³ Mpc⁻³], central differences
+  - `n_std`               sample std of n across realizations (0 for Nreal=1); divide by √Nreal for error on the mean
   - `sigma_M`             σ_M (continuous integral, z=0)
   - `sigma_M_box`         σ_M integrating only box modes [k_min, k_Nyq]
   - `sigma_M_measured`    σ_M measured from smoothed field, averaged over realizations
@@ -168,16 +169,23 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
         vec(std(s3_per; dims=1, corrected=true)) :
         zeros(Float64, n_R)
 
-    # n(M) = -2 ρ̄_m/M × ∂f/∂ln M via central differences in ln M.
+    # n(M) = -2 ρ̄_m/M × ∂f/∂ln M via central differences in ln M, per realization.
+    # Finite differences commute with averaging, so mean(n_per) == n from mean(f).
     lnM   = log.(M_arr)
-    n_arr = Vector{Float64}(undef, n_R)
     rho_m = rho_bar_m(cosmo)
-    for i in 2:n_R-1
-        df_dlnM  = (f_arr[i+1] - f_arr[i-1]) / (lnM[i+1] - lnM[i-1])
-        n_arr[i] = -2rho_m / M_arr[i] * df_dlnM
+    n_per = zeros(Float64, Nreal, n_R)
+    for r in 1:Nreal
+        for i in 2:n_R-1
+            df_dlnM      = (f_per[r, i+1] - f_per[r, i-1]) / (lnM[i+1] - lnM[i-1])
+            n_per[r, i]  = -2rho_m / M_arr[i] * df_dlnM
+        end
+        n_per[r, 1]   = -2rho_m / M_arr[1]   * (f_per[r, 2]     - f_per[r, 1])     / (lnM[2]     - lnM[1])
+        n_per[r, n_R] = -2rho_m / M_arr[n_R] * (f_per[r, n_R]   - f_per[r, n_R-1]) / (lnM[n_R]   - lnM[n_R-1])
     end
-    n_arr[1]   = -2rho_m / M_arr[1]   * (f_arr[2]     - f_arr[1])     / (lnM[2]     - lnM[1])
-    n_arr[end] = -2rho_m / M_arr[end] * (f_arr[end]   - f_arr[end-1]) / (lnM[end]   - lnM[end-1])
+    n_arr     = vec(mean(n_per, dims=1))
+    n_std_arr = Nreal > 1 ?
+        vec(std(n_per; dims=1, corrected=true)) :
+        zeros(Float64, n_R)
 
     if verbose_memory
         GC.gc()
@@ -185,7 +193,7 @@ function compute_frmf(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                 "$(round(Sys.maxrss()/1024^2, digits=1)) MiB peak RSS")
     end
 
-    return (R=R_arr, M=M_arr, f=f_arr, n=n_arr,
+    return (R=R_arr, M=M_arr, f=f_arr, n=n_arr, n_std=n_std_arr,
             sigma_M=sigma_arr, sigma_M_box=sigma_box_arr,
             sigma_M_measured=sigma_meas_arr,
             s3_mean=s3_mean_arr, s3_std=s3_std_arr,
