@@ -94,7 +94,8 @@ FRMF/
 ├── notebooks/
 │   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
-│   └── phase3-skewness.ipynb             # Phase 3 skewness check: measured S3 vs Biagetti fit
+│   ├── phase3-skewness.ipynb             # Phase 3 skewness: measured S3 vs Biagetti fit, paired noise floor
+│   └── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
 └── test/
     └── runtests.jl              # 85 unit tests covering all submodules
 ```
@@ -108,7 +109,7 @@ FRMF/
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
 | `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. Both generators accept `anti::Bool=false`: `generate_field` returns −δ̂; `generate_ng_field` returns Φ⁻ = −φ_G + f_NL(φ_G²−⟨φ_G²⟩) |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; `nthreads>1` parallelises via `Threads.@threads` |
+| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; `nthreads>1` parallelises via `Threads.@threads` |
 | `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi` | Triple integral I(R) via log-k grid + Gauss-Legendre μ; GL nodes via Golub-Welsch (stdlib only) |
 
 ### Key Physics Conventions
@@ -122,8 +123,10 @@ FRMF/
 ### Finite-Box Effects (important for comparisons)
 
 The FRMF field contains only modes in [k_min = 2π/L, k_Nyq = πN/L]. Comparing FRMF against analytical PS therefore involves two biases:
-1. **IR (finite-box)**: missing modes k < k_min underestimate σ_R for large R. Use `ps_hmf_box`/`ps_exceedance_box` (which integrate σ only over [k_min, k_Nyq]) to isolate this from statistical noise.
+1. **IR (finite-box)**: missing modes k < k_min underestimate σ_R for large R. `ps_hmf_box`/`ps_exceedance_box` (which integrate σ only over [k_min, k_Nyq]) approximate this correction for analytical comparisons.
 2. **Sample variance**: at high masses, only a few modes fall inside W(kR), so a single realization is not ergodic. Multiple realizations (Phase 2) are required.
+
+**Important**: `ps_hmf_box` is **not** the correct Gaussian reference when comparing with `compute_frmf` results. The Pen (1997) density field construction (rfft pipeline with top-hat smoothing) already incorporates the finite-box convolution implicitly, so `ps_hmf_box` double-counts that effect. Use a Gaussian `compute_frmf` run instead (see below).
 
 ### Non-Gaussian Field Generation (Phase 3)
 
@@ -134,7 +137,8 @@ The local f_NL pipeline in `generate_ng_field`:
 
 `generate_ng_field` returns the same signature as `generate_field`; f_NL=0 is algebraically
 identical to the Gaussian pipeline (verified to Float32 precision). Aliasing from φ_G² is
-O(0.1%) for |f_NL| ≤ 100; zero-padding not applied.
+O(0.1%) for |f_NL| ≤ 100. Set `zero_pad=true` to zero-pad φ̂_G to (2N)³ before squaring
+(suppresses aliasing, costs 8× memory and ~8× compute for the NG step).
 
 The reduced skewness S₃(R) = ⟨δ³⟩/⟨δ²⟩² is measured per-realization by `measure_skewness`
 and accumulated in `compute_frmf` → fields `s3_mean` and `s3_std` (sample std, Bessel-corrected;
@@ -142,6 +146,20 @@ zero for Nreal=1). The noise in S₃ scales as ~√(15/N_eff)/σ_R where N_eff �
 so S₃ becomes unreliable at large R (few independent patches).
 
 Reference: Biagetti et al. 2022 empirical fit: S₃(M,z) ≈ 1.8×10⁻⁴ f_NL / (σ_M^0.838 D^0.162).
+
+### Comparing n_NG / n_G with FRMF
+
+**Always use a matched Gaussian `compute_frmf` run as the denominator**, not `ps_hmf_box`:
+
+```julia
+r_gauss = compute_frmf(N, L, z, cosmo; Nreal=Nreal, paired=paired, seed=seed)
+r_ng    = compute_frmf(N, L, z, cosmo; Nreal=Nreal, paired=paired, seed=seed, generator=gen_ng)
+ratio   = r_ng.n ./ r_gauss.n
+```
+
+**Why**: the NG and Gaussian runs share the same random seeds, so large-scale mode fluctuations are correlated. In the ratio these fluctuations cancel almost exactly, dramatically reducing sample variance. This gives high-precision n_NG/n_G even when `paired=false`. Using `ps_hmf_box` as the denominator instead misses this cancellation and double-counts finite-box effects.
+
+The analytical ratio functions (`ratio_lv`, `ratio_mvj`, `ratio_grossi`) are the correct comparison for n_ng.n / r_gauss.n.
 
 ### Analytical HMF Ratio Formulas (§10)
 
@@ -160,7 +178,7 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 |---|---|---|
 | 1 | Complete | Gaussian field, single realization, FRMF vs PS |
 | 2 | Complete | Convergence study: vary N, L, N_real |
-| 3 | In progress | Constant f_NL: field generation, skewness check, analytical ratio functions done; FRMF ratio notebook pending |
-| 5B | In progress | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`, `anti_generator`); notebook pending |
+| 3 | In progress | Constant f_NL: field generation, skewness, analytical ratios, FRMF n_NG/n_G notebook done; correct comparison methodology established (Gaussian FRMF denominator) |
+| 5B | Complete | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`); integrated into phase3 notebooks |
 | 4 | Planned | Running f_NL (Baldi et al. 2024 tanh model) |
 | 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |
