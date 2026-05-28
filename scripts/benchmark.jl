@@ -4,9 +4,9 @@
 #        JULIA_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
 #
 # Approximate peak memory (Float32 field + ComplexF32 rfft buffer):
-#   N=512  → ~1.5 GB
-#   N=1024 → ~12 GB
-#   N=2048 → ~96 GB
+#   N=512  ~ 1.5 GB
+#   N=1024 ~ 12 GB
+#   N=2048 ~ 96 GB
 
 using Printf
 include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
@@ -23,7 +23,7 @@ flush(stdout)
 compute_frmf(32, 30.0, 0.0, cosmo; Nreal=1, n_R=5, nthreads=nthreads)
 println("done\n")
 
-println(@sprintf("%-8s  %10s  %10s", "N", "L [h⁻¹Mpc]", "time [s]"))
+println(@sprintf("%-8s  %10s  %10s", "N", "L [h-1 Mpc]", "time [s]"))
 println("-" ^ 32)
 
 for N in [512, 1024, 2048]

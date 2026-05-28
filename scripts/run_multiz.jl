@@ -1,5 +1,5 @@
 # scripts/run_multiz.jl
-# Non-interactive multi-z FRMF run: fNL = ±500, z = 0/3/6/12.
+# Non-interactive multi-z FRMF run: fNL = +/-500, z = 0/3/6/12.
 # Saves all arrays to a binary file via Serialization (no plots).
 #
 # Usage (from repo root):
@@ -10,15 +10,15 @@ using Serialization
 include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
 using .FRMF
 
-# ── Parameters ──────────────────────────────────────────────────────────────
-const N_run     = 512
-const L_run     = 100.0        # h⁻¹ Mpc
-const Nreal_run = 4
+# -- Parameters --------------------------------------------------------------
+const N_run     = 1024
+const L_run     = 100.0        # h-1 Mpc
+const Nreal_run = 16
 const z_run     = [0.0, 3.0, 6.0, 12.0]
 const fNL_list  = [500.0, -500.0]
 const seed      = 1
 outfile = length(ARGS) >= 1 ? ARGS[1] : "results/multiz.jls"
-# ────────────────────────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
 
 mkpath(dirname(outfile))
 
@@ -27,7 +27,7 @@ nthreads = Threads.nthreads()
 
 println("=" ^ 60)
 println("FRMF multi-z run")
-println("  N=$N_run, L=$L_run h⁻¹Mpc, Nreal=$Nreal_run (unpaired)")
+println("  N=$N_run, L=$L_run h-1 Mpc, Nreal=$Nreal_run (unpaired)")
 println("  z = $z_run")
 println("  fNL = $fNL_list")
 println("  threads = $nthreads")
@@ -36,7 +36,7 @@ println("=" ^ 60)
 
 ng_results = Dict{Float64, Any}()
 for fNL in fNL_list
-    println("\n─── fNL = $fNL ───")
+    println("\n--- fNL = $fNL ---")
     ng_results[fNL] = let fNL_f = fNL
         gen = (N,L,A,c; seed=42, anti=false) ->
             generate_ng_field(N,L,A,c,fNL_f; seed=seed, anti=anti)
@@ -46,7 +46,7 @@ for fNL in fNL_list
     end
 end
 
-println("\n─── Gaussian reference ───")
+println("\n--- Gaussian reference ---")
 r_ref = compute_frmf(N_run, L_run, z_run, cosmo;
                      Nreal=Nreal_run, paired=false, seed=seed,
                      nthreads=nthreads, show_progress=true)
@@ -60,4 +60,4 @@ data = (
 )
 
 serialize(outfile, data)
-println("\nSaved → $outfile")
+println("\nSaved -> $outfile")
