@@ -82,7 +82,7 @@ Returns NamedTuple with fields:
   - `f`                   mean exceedance fraction f(>M, z) over Nreal realizations/pairs
   - `n`                   halo mass function dn/d ln M [h³ Mpc⁻³], central differences
   - `n_std`               sample std of n across realizations (0 for Nreal=1); divide by √Nreal for error on the mean
-  - `NgtM`                cumulative mass function N(>M, z) [h³ Mpc⁻³], trapezoidal integral of n from above
+  - `NgtM`                cumulative mass function N(>M, z) [h³ Mpc⁻³] = 2 ρ̄_m f(>M)/M (PS mass-fraction relation)
   - `NgtM_std`            sample std of N(>M) across realizations (0 for Nreal=1)
   - `sigma_M`             σ_M (continuous integral, z=0)
   - `sigma_M_box`         σ_M integrating only box modes [k_min, k_Nyq]
@@ -211,16 +211,10 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         dropdims(std(n_per; dims=1, corrected=true), dims=1) :
         zeros(Float64, n_R, n_z)
 
-    # N(>M, z): cumulative integral of n from above via trapezoidal rule.
-    # NgtM_per: (Nreal, n_R, n_z); computed per-realization for proper error propagation.
-    dlnM_step = diff(lnM)   # length n_R-1; uniform because R grid is log-uniform
-    NgtM_per  = zeros(Float64, Nreal, n_R, n_z)
-    for r in 1:Nreal, j in 1:n_z
-        for i in n_R-1:-1:1
-            NgtM_per[r, i, j] = NgtM_per[r, i+1, j] +
-                (n_per[r, i, j] + n_per[r, i+1, j]) / 2 * dlnM_step[i]
-        end
-    end
+    # N(>M, z) = 2 rho_m / M * f(>M, z)  [PS mass-fraction relation, direct from exceedance]
+    # NgtM_per: (Nreal, n_R, n_z)
+    NgtM_per = [2rho_m / M_arr[i] * f_per[r, i, j]
+                for r in 1:Nreal, i in 1:n_R, j in 1:n_z]
     NgtM_arr     = dropdims(mean(NgtM_per, dims=1), dims=1)
     NgtM_std_arr = Nreal > 1 ?
         dropdims(std(NgtM_per; dims=1, corrected=true), dims=1) :

@@ -361,11 +361,9 @@ end
     @test all(res2.n_std    .>= 0)
     @test all(res2.NgtM_std .>= 0)
 
-    # NgtM consistent with n: NgtM[i] ≈ NgtM[i+1] + n[i]*dlnM (right-rectangle check)
-    dlnM = diff(log.(res_sc0.M))
-    for i in 1:7
-        @test res_sc0.NgtM[i] ≈ res_sc0.NgtM[i+1] + res_sc0.n[i] * dlnM[i] rtol=0.5
-    end
+    # NgtM = 2*rho_m/M * f (direct formula, not integral of n)
+    rho_m = rho_bar_m(cosmo)
+    @test res_sc0.NgtM ≈ 2rho_m ./ res_sc0.M .* res_sc0.f rtol=1e-10
 end
 
 @testset "Phase 4: make_fnl_tanh" begin
