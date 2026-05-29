@@ -347,3 +347,100 @@ end
     @test size(res2.n_std) == (8, 3)
     @test all(res2.n_std .>= 0)
 end
+
+@testset "Phase 4: make_fnl_tanh" begin
+    A = normalize_amplitude(cosmo)
+
+    F = make_fnl_tanh(1000.0, 5.0, cosmo)
+    k0 = 0.05 / cosmo.h
+
+    # F(k0) = fnl0 exactly
+    @test F(k0) ≈ 5.0 rtol=1e-6
+
+    # Saturation: F(k >> k0) -> fnl_max
+    @test F(1000.0 * k0) ≈ 1000.0 rtol=1e-3
+
+    # IR suppression: F(k << k0) << fnl0
+    @test abs(F(1e-4 * k0)) < abs(F(k0))
+
+    # Negative fnl_max
+    F_neg = make_fnl_tanh(-1000.0, -5.0, cosmo)
+    @test F_neg(k0) ≈ -5.0 rtol=1e-6
+    @test F_neg(1000.0 * k0) ≈ -1000.0 rtol=1e-3
+
+    # Error on bad inputs
+    @test_throws ErrorException make_fnl_tanh(5.0, 1000.0, cosmo)   # |fnl0| > |fnl_max|
+    @test_throws ErrorException make_fnl_tanh(1000.0, -5.0, cosmo)  # opposite signs
+end
+
+@testset "Phase 4: generate_fk_field" begin
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+
+    # Constant F = fNL: should match generate_ng_field to Float32 precision
+    fNL = 50.0
+    F_const = k -> fNL
+
+    dh_fk, nm_fk, km_fk = generate_fk_field(N, L, A, cosmo, F_const; seed=7)
+    dh_ng, nm_ng, km_ng  = generate_ng_field(N, L, A, cosmo, fNL; seed=7)
+
+    # Same sigma at a fixed smoothing scale
+    d_fk = smooth_field(dh_fk, km_fk, 8.0, N, L)
+    d_ng = smooth_field(dh_ng, km_ng, 8.0, N, L)
+    σ_fk = sqrt(sum(x -> Float64(x)^2, d_fk) / length(d_fk))
+    σ_ng = sqrt(sum(x -> Float64(x)^2, d_ng) / length(d_ng))
+    @test σ_fk ≈ σ_ng rtol=1e-4
+
+    # Same S3
+    @test measure_skewness(d_fk) ≈ measure_skewness(d_ng) rtol=1e-4
+
+    # Tanh model: output is finite, S3 differs from zero (non-Gaussian)
+    F_tanh = make_fnl_tanh(1000.0, 5.0, cosmo)
+    dh_t, _, km_t = generate_fk_field(N, L, A, cosmo, F_tanh; seed=7)
+    @test all(isfinite, real.(dh_t))
+    d_t = smooth_field(dh_t, km_t, 8.0, N, L)
+    @test measure_skewness(d_t) ≠ 0.0
+
+    # anti=true: linear part flips, quadratic does not
+    dh_p, _, _ = generate_fk_field(N, L, A, cosmo, F_tanh; seed=7)
+    dh_a, _, _ = generate_fk_field(N, L, A, cosmo, F_tanh; seed=7, anti=true)
+    @test dh_p ≠ dh_a
+    @test dh_p ≠ -dh_a
+end
+
+@testset "Phase 4: skewness_integrals_running" begin
+    A = normalize_amplitude(cosmo)
+    R = 5.0   # h-1 Mpc
+
+    fNL = 100.0
+    F_const = k -> fNL
+
+    # Self-consistency: constant F -> 2(I_A + 2*I_B) = 6*fNL*I
+    # Tolerance ~5%: I_A and I_B cover different k-triangle ranges on a
+    # finite log-k grid, so exact equality only holds in the continuum limit.
+    I_ref = skewness_integral_I(R, A, cosmo; Nk=60, Nmu=10)
+    I_A, I_B = skewness_integrals_running(R, F_const, A, cosmo; Nk=60, Nmu=10)
+    @test 2(I_A + 2I_B) ≈ 6fNL * I_ref rtol=0.05
+
+    # S3_running matches reduced_skewness_s3 for constant F (same caveat)
+    s3_const   = reduced_skewness_s3(R, fNL, A, cosmo; Nk=60, Nmu=10)
+    s3_running = reduced_skewness_s3_running(R, F_const, A, cosmo; Nk=60, Nmu=10)
+    @test s3_running ≈ s3_const rtol=0.05
+
+    # Tanh model: S3 is finite and non-zero
+    F_tanh = make_fnl_tanh(1000.0, 5.0, cosmo)
+    s3_tanh = reduced_skewness_s3_running(R, F_tanh, A, cosmo; Nk=60, Nmu=10)
+    @test isfinite(s3_tanh)
+    @test s3_tanh ≠ 0.0
+
+    # Ratio functions return finite values
+    M = 1e13
+    @test isfinite(ratio_lv_running(M, 0.0, F_tanh, A, cosmo; Nk=40, Nmu=8))
+    @test isfinite(ratio_mvj_running(M, 0.0, F_tanh, A, cosmo; Nk=40, Nmu=8))
+    @test isfinite(ratio_grossi_running(M, 0.0, F_tanh, A, cosmo; Nk=40, Nmu=8))
+
+    # Gaussian limit: F = 0 -> ratio = 1
+    F_zero = k -> 0.0
+    @test ratio_lv_running(M, 0.0, F_zero, A, cosmo; Nk=20, Nmu=6) ≈ 1.0 atol=1e-10
+    @test ratio_mvj_running(M, 0.0, F_zero, A, cosmo; Nk=20, Nmu=6) ≈ 1.0 atol=1e-10
+end

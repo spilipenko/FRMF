@@ -6,7 +6,7 @@ using Random: MersenneTwister
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, measure_skewness
+       generate_ng_field, generate_fk_field, measure_skewness
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -223,6 +223,70 @@ Fraction of grid cells with δ_R(x) > threshold.
 function exceedance_fraction(delta_R::Array{Float32,3}, threshold::Float64)
     thr = Float32(threshold)
     return count(>(thr), delta_R) / length(delta_R)
+end
+
+"""
+    generate_fk_field(N, L, A, cosmo, F; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
+
+Non-Gaussian density field for scale-dependent f_NL(k) = F(k).
+F is any callable k -> Float64 (k in h Mpc⁻¹); use `make_fnl_tanh` for the Baldi tanh model.
+
+Pipeline (Phase 4 / Phase 5):
+  1. phi_G(x): Gaussian potential with spectrum P_phi = P(k)/M(k)^2
+  2. phi_G2_hat(k) = FFT[phi_G^2(x)]
+  3. phi_corr_hat(k) = F(k) * phi_G2_hat(k)   [k=0 zeroed]
+  4. phi_corr(x) = IFFT[phi_corr_hat] - mean(phi_corr)
+  5. Phi_NG(x) = (+/-)phi_G(x) + phi_corr(x)  [anti=true flips phi_G only]
+  6. delta_hat(k) = M(k) * FFT[Phi_NG](k) / norm_factor
+
+For constant F(k) = fNL this is algebraically equivalent to generate_ng_field.
+"""
+function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
+                            seed::Int=42, anti::Bool=false)
+    rng = MersenneTwister(seed)
+    eta = randn(rng, Float32, N, N, N)
+    eta_hat = rfft(eta)
+    k_mag, _ = make_k_grid(N, L)
+    norm_factor = Float32(Float64(N)^1.5 / L^1.5)
+
+    # Step 1: phi_hat_G with spectrum P_phi = P(k)/M(k)^2
+    phi_hat = similar(eta_hat)
+    @inbounds for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        if k == 0.0
+            phi_hat[i] = zero(ComplexF32)
+        else
+            Mk = poisson_kernel(k, cosmo)
+            phi_hat[i] = eta_hat[i] * Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
+        end
+    end
+
+    # Step 2: phi_G in real space
+    phi_G = irfft(phi_hat, N) .* norm_factor
+
+    # Step 3/4: phi_corr_hat(k) = F(k) * FFT[phi_G^2], then IFFT and subtract mean
+    phi_corr_hat = rfft(phi_G .^ 2)
+    @inbounds for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        phi_corr_hat[i] = k == 0.0 ? zero(ComplexF32) :
+                          Float32(F(k)) * phi_corr_hat[i]
+    end
+    phi_corr = irfft(phi_corr_hat, N)
+    phi_corr_mean = Float32(sum(x -> Float64(x), phi_corr) / length(phi_corr))
+    phi_corr .-= phi_corr_mean
+
+    # Step 5/6: Phi_NG = linear + phi_corr; apply Poisson kernel
+    linear = anti ? -phi_G : phi_G
+    Phi_NG_hat = rfft(linear .+ phi_corr)
+
+    delta_hat = similar(phi_hat)
+    @inbounds for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        delta_hat[i] = k == 0.0 ? zero(ComplexF32) :
+                       Float32(poisson_kernel(k, cosmo)) * Phi_NG_hat[i] / norm_factor
+    end
+
+    return delta_hat, norm_factor, k_mag
 end
 
 end # module

@@ -96,7 +96,8 @@ FRMF/
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   ├── phase3-skewness.ipynb             # Phase 3 skewness: measured S3 vs Biagetti fit, paired noise floor
 │   ├── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
-│   └── phase3-multiz-plots.ipynb         # Plots from multi-z run; loads results/multiz.jls
+│   ├── phase3-multiz-plots.ipynb         # Plots from multi-z run; loads results/multiz.jls
+│   └── phase4-running-fnl.ipynb          # Phase 4: Baldi tanh model S3 and HMF ratio
 ├── scripts/                              # Non-interactive runners for remote/HPC use
 │   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
 │   └── benchmark.jl                      # Timing benchmark for N=256..2048
@@ -126,9 +127,9 @@ Two hard rules for all scripts:
 | `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude`, `poisson_kernel` | All integrals in log-k via QuadGK; `poisson_kernel` M(k) = 2k²T(k)×3000²/(3Ω_m) |
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
-| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. Both generators accept `anti::Bool=false`: `generate_field` returns −δ̂; `generate_ng_field` returns Φ⁻ = −φ_G + f_NL(φ_G²−⟨φ_G²⟩) |
+| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `generate_fk_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field`: constant f_NL (Phase 3). `generate_fk_field(N,L,A,cosmo,F)`: scale-dependent F(k) (Phase 4/5); applies F(k)·FFT[φ_G²] in Fourier space then adds to φ_G. Both accept `anti::Bool=false`. |
 | `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; `nthreads>1` parallelises via `Threads.@threads`. **Multi-z**: `z` may be scalar or `AbstractVector`; scalar gives 1D arrays (backward compatible), vector gives 2D (n_R × n_z) for `f`, `n`, `n_std`, `nu`, `dc`, plus `z` field in returned tuple; expensive field generation and smoothing run only once |
-| `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi` | Triple integral I(R) via log-k grid + Gauss-Legendre μ; GL nodes via Golub-Welsch (stdlib only) |
+| `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi`; `make_fnl_tanh`, `skewness_integrals_running`, `reduced_skewness_s3_running`, `s3_deriv_dlnsig_running`, `ratio_lv_running`, `ratio_mvj_running`, `ratio_grossi_running` | Constant-fNL functions (Phase 3) and running-F(k) variants (Phase 4/5). `make_fnl_tanh(fnl_max, fnl0, cosmo)` returns a closure for the Baldi tanh model. Running integrals: `2(I_A+2*I_B)/σ^4`; agree with constant-fNL result to ~5% on a finite k-grid. |
 
 ### Key Physics Conventions
 
@@ -196,7 +197,7 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 |---|---|---|
 | 1 | Complete | Gaussian field, single realization, FRMF vs PS |
 | 2 | Complete | Convergence study: vary N, L, N_real |
-| 3 | In progress | Constant f_NL: field generation, skewness, analytical ratios, FRMF n_NG/n_G notebook done; correct comparison methodology established (Gaussian FRMF denominator) |
+| 3 | Complete | Constant f_NL: field generation, skewness, analytical ratios, FRMF n_NG/n_G notebook done; correct comparison methodology established (Gaussian FRMF denominator) |
 | 5B | Complete | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`); integrated into phase3 notebooks |
-| 4 | Planned | Running f_NL (Baldi et al. 2024 tanh model) |
+| 4 | In progress | Running f_NL (Baldi et al. 2024 tanh model): `generate_fk_field`, `make_fnl_tanh`, running S3 integrals (I_A, I_B), `ratio_*_running`; notebook phase4-running-fnl.ipynb |
 | 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |
