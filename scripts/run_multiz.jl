@@ -42,14 +42,14 @@ for fNL in fNL_list
             generate_ng_field(N,L,A,c,fNL_f; seed=seed, anti=anti)
         compute_frmf(N_run, L_run, z_run, cosmo;
                      Nreal=Nreal_run, paired=false, seed=seed,
-                     generator=gen, nthreads=nthreads, show_progress=true)
+                     generator=gen, nthreads=nthreads, show_progress=false)
     end
 end
 
 println("\n--- Gaussian reference ---")
 r_ref = compute_frmf(N_run, L_run, z_run, cosmo;
                      Nreal=Nreal_run, paired=false, seed=seed,
-                     nthreads=nthreads, show_progress=true)
+                     nthreads=nthreads, show_progress=false)
 
 data = (
     r_pos  = ng_results[ 500.0],

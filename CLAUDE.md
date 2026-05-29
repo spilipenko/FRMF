@@ -95,10 +95,28 @@ FRMF/
 │   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   ├── phase3-skewness.ipynb             # Phase 3 skewness: measured S3 vs Biagetti fit, paired noise floor
-│   └── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
+│   ├── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
+│   └── phase3-multiz-plots.ipynb         # Plots from multi-z run; loads results/multiz.jls
+├── scripts/                              # Non-interactive runners for remote/HPC use
+│   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
+│   └── benchmark.jl                      # Timing benchmark for N=256..2048
+├── results/                              # Output files from scripts (gitignored except .gitkeep)
 └── test/
-    └── runtests.jl              # 85 unit tests covering all submodules
+    └── runtests.jl              # unit tests covering all submodules
 ```
+
+### Scripts
+
+Scripts in `scripts/` are designed to run non-interactively on remote machines:
+
+```
+julia --project=. scripts/run_multiz.jl [output.jls]
+JULIA_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
+```
+
+Two hard rules for all scripts:
+- **ASCII only**: no UTF-8 box-drawing, arrows, superscripts, or special symbols — the remote terminal writes stdout to a log file and corrupts non-ASCII bytes.
+- **No progress bars**: `show_progress=false` (the default); `ProgressMeter` bars produce ANSI escape sequences that clutter log files.
 
 ### Module Responsibilities
 

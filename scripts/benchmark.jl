@@ -26,10 +26,10 @@ println("done\n")
 println(@sprintf("%-8s  %10s  %10s", "N", "L [h-1 Mpc]", "time [s]"))
 println("-" ^ 32)
 
-for N in [512, 1024, 2048]
+for N in [256, 512]
     L = 100.0 * N / 512   # constant cell size across runs
     flush(stdout)
-    t = @elapsed compute_frmf(N, L, 0.0, cosmo; Nreal=1, nthreads=nthreads, show_progress=true)
+    t = @elapsed compute_frmf(N, L, 0.0, cosmo; Nreal=1, nthreads=nthreads)
     println(@sprintf("%-8d  %10.1f  %10.1f", N, L, t))
     flush(stdout)
 end
