@@ -342,10 +342,30 @@ end
     @test res_vec.n[:, 1] ≈ res_sc0.n
     @test res_vec.n[:, 3] ≈ res_sc1.n
 
-    # Nreal=2 paired multi-z: n_std non-zero, shapes correct
+    # NgtM shapes match n shapes
+    @test size(res_vec.NgtM)     == (8, 3)
+    @test size(res_vec.NgtM_std) == (8, 3)
+    @test length(res_sc0.NgtM)   == 8
+
+    # NgtM is non-negative and decreasing in M
+    @test all(res_sc0.NgtM .>= 0)
+    @test all(diff(res_sc0.NgtM) .<= 0)
+
+    # NgtM_std = 0 for Nreal=1
+    @test all(res_sc0.NgtM_std .== 0)
+
+    # Nreal=2 paired multi-z: n_std and NgtM_std non-zero, shapes correct
     res2 = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
-    @test size(res2.n_std) == (8, 3)
-    @test all(res2.n_std .>= 0)
+    @test size(res2.n_std)    == (8, 3)
+    @test size(res2.NgtM_std) == (8, 3)
+    @test all(res2.n_std    .>= 0)
+    @test all(res2.NgtM_std .>= 0)
+
+    # NgtM consistent with n: NgtM[i] ≈ NgtM[i+1] + n[i]*dlnM (right-rectangle check)
+    dlnM = diff(log.(res_sc0.M))
+    for i in 1:7
+        @test res_sc0.NgtM[i] ≈ res_sc0.NgtM[i+1] + res_sc0.n[i] * dlnM[i] rtol=0.5
+    end
 end
 
 @testset "Phase 4: make_fnl_tanh" begin
