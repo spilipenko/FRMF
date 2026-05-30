@@ -6,7 +6,7 @@ using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c
-using ..GridField: generate_field, smooth_field_into!, exceedance_fraction, measure_skewness
+using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -128,6 +128,9 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
     sigma_box_arr = [sigma_R_box(R, A, cosmo, k_min_box, k_nyq) for R in R_arr]
 
+    # k_mag is identical for every realization; compute once and share across threads.
+    k_shared, _ = make_k_grid(N, L)
+
     # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
     # sigma_meas and s3 are z-independent: (Nreal, n_R).
     f_per          = zeros(Float64, Nreal, n_R, n_z)
@@ -137,34 +140,41 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
     function run_realization(r)
-        dh_plus, norm, km = generator(N, L, A, cosmo; seed = seed + r - 1)
+        dh_plus, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
 
         work_hat   = similar(dh_plus)
         delta_R    = Array{Float32}(undef, N, N, N)
         irfft_plan = plan_irfft(work_hat, N)
 
         if paired
-            dh_minus, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
-
+            # Pass 1: smooth plus field over all R; store per-R results in small arrays.
+            f_p  = zeros(Float64, n_R, n_z)
+            s3_p = zeros(Float64, n_R)
+            σ_p  = zeros(Float64, n_R)
             for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
-                s3_p = measure_skewness(delta_R)
-                σ_p  = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
-                f_p  = [exceedance_fraction(delta_R, dc) for dc in dc_arr]
-
-                smooth_field_into!(delta_R, work_hat, dh_minus, km, Float64(R), N, norm, irfft_plan)
-                s3_m = measure_skewness(delta_R)
-                f_m  = [exceedance_fraction(delta_R, dc) for dc in dc_arr]
-
+                smooth_field_into!(delta_R, work_hat, dh_plus, k_shared, Float64(R), N, norm, irfft_plan)
+                s3_p[i] = measure_skewness(delta_R)
+                σ_p[i]  = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
                 for j in 1:n_z
-                    f_per[r, i, j] = (f_p[j] + f_m[j]) / 2
+                    f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end
-                sigma_meas_per[r, i] = σ_p          # σ is even under δ → −δ
-                s3_per[r, i]         = (s3_p + s3_m) / 2
+            end
+            dh_plus = nothing  # release before generating minus field
+
+            # Pass 2: smooth minus field; average with pass-1 results.
+            dh_minus, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+            for (i, R) in enumerate(R_arr)
+                smooth_field_into!(delta_R, work_hat, dh_minus, k_shared, Float64(R), N, norm, irfft_plan)
+                s3_m = measure_skewness(delta_R)
+                for j in 1:n_z
+                    f_per[r, i, j] = (f_p[i, j] + exceedance_fraction(delta_R, dc_arr[j])) / 2
+                end
+                sigma_meas_per[r, i] = σ_p[i]       # σ is even under δ → −δ
+                s3_per[r, i]         = (s3_p[i] + s3_m) / 2
             end
         else
             for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh_plus, km, Float64(R), N, norm, irfft_plan)
+                smooth_field_into!(delta_R, work_hat, dh_plus, k_shared, Float64(R), N, norm, irfft_plan)
                 for j in 1:n_z
                     f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end

@@ -181,10 +181,16 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
         Phi_NG_hat_N = _truncate_rfft(rfft(linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean)), N)
         norm_step3 = 8f0 * norm_factor
     else
-        phi_G = irfft(phi_hat, N) .* norm_factor
+        # Two-step irfft+scale, eta reuse, and in-place flip/add — same as generate_fk_field.
+        phi_G = irfft(phi_hat, N)
+        phi_G .*= norm_factor
         phi_G_sq_mean = Float32(sum(x -> Float64(x)^2, phi_G) / length(phi_G))
-        linear = anti ? -phi_G : phi_G
-        Phi_NG_hat_N = rfft(linear .+ Float32(fNL) .* (phi_G .^ 2 .- phi_G_sq_mean))
+        eta .= phi_G .* phi_G
+        eta .-= phi_G_sq_mean
+        eta .*= Float32(fNL)
+        if anti; phi_G .*= -1f0; end
+        phi_G .+= eta
+        Phi_NG_hat_N = rfft(phi_G)
         norm_step3 = norm_factor
     end
 
@@ -261,11 +267,14 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
         end
     end
 
-    # Step 2: phi_G in real space
-    phi_G = irfft(phi_hat, N) .* norm_factor
+    # Step 2: phi_G in real space (two-step avoids a broadcast temporary)
+    phi_G = irfft(phi_hat, N)
+    phi_G .*= norm_factor
 
-    # Step 3/4: phi_corr_hat(k) = F(k) * FFT[phi_G^2], then IFFT and subtract mean
-    phi_corr_hat = rfft(phi_G .^ 2)
+    # Step 3/4: phi_corr_hat(k) = F(k) * FFT[phi_G^2], then IFFT and subtract mean.
+    # eta (N^3 Float32) is no longer needed after rfft(eta) above; reuse as squaring buffer.
+    eta .= phi_G .* phi_G
+    phi_corr_hat = rfft(eta)
     @inbounds for i in eachindex(k_mag)
         k = Float64(k_mag[i])
         phi_corr_hat[i] = k == 0.0 ? zero(ComplexF32) :
@@ -275,9 +284,11 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
     phi_corr_mean = Float32(sum(x -> Float64(x), phi_corr) / length(phi_corr))
     phi_corr .-= phi_corr_mean
 
-    # Step 5/6: Phi_NG = linear + phi_corr; apply Poisson kernel
-    linear = anti ? -phi_G : phi_G
-    Phi_NG_hat = rfft(linear .+ phi_corr)
+    # Step 5/6: Phi_NG = (+/-)phi_G + phi_corr; apply Poisson kernel.
+    # Flip and add in-place — no extra copies needed.
+    if anti; phi_G .*= -1f0; end
+    phi_G .+= phi_corr
+    Phi_NG_hat = rfft(phi_G)
 
     delta_hat = similar(phi_hat)
     @inbounds for i in eachindex(k_mag)
