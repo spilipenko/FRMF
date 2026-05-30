@@ -75,7 +75,7 @@ function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42, ant
     for j in 1:10_000
         sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(exp(lk_lo + (j-1)*lk_step), A, cosmo)))
     end
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         if k > 0.0
             delta_hat[i] *= _logk_interp(lk_lo, lk_step, sqrt_pk_lut, k)
@@ -112,7 +112,7 @@ function smooth_field_into!(delta_R::Array{Float32,3}, work_hat::Array{ComplexF3
     for j in 2:10_000
         tophat_lut[j] = Float32(tophat_window((j-1) * x_step))
     end
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         work_hat[i] = delta_hat[i] * _linx_interp(x_step, tophat_lut, Float64(k_mag[i]) * R)
     end
     mul!(delta_R, irfft_plan, work_hat)   # in-place IFFT: no allocation
@@ -201,7 +201,7 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
         sqrt_pphi_lut[j] = Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
     end
     phi_hat = similar(eta_hat)
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         if k == 0.0
             phi_hat[i] = zero(ComplexF32)
@@ -236,7 +236,7 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
 
     # Step 3: apply Poisson kernel to get δ̂_NG in "internal" units
     delta_hat = similar(phi_hat)
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         if k == 0.0
             delta_hat[i] = zero(ComplexF32)
@@ -255,9 +255,18 @@ Reduced skewness S₃ = ⟨δ³⟩ / ⟨δ²⟩² of the smoothed real-space den
 For a Gaussian field, S₃ = 0 in expectation; finite-sample noise scales as 1/√N³.
 """
 function measure_skewness(delta_R::Array{Float32,3})
-    n = length(delta_R)
-    m2 = sum(x -> Float64(x)^2, delta_R) / n
-    m3 = sum(x -> Float64(x)^3, delta_R) / n
+    n  = length(delta_R)
+    # maxthreadid() covers both :default and :interactive pools; avoids out-of-bounds threadid().
+    # 8 Float64 per column = 64 B = one cache line; avoids false sharing between threads.
+    acc = zeros(Float64, 8, Threads.maxthreadid())
+    @inbounds Threads.@threads :static for i in 1:n
+        tid = Threads.threadid()
+        xi  = Float64(delta_R[i])
+        acc[1, tid] += xi * xi
+        acc[2, tid] += xi * xi * xi
+    end
+    m2 = sum(@view acc[1, :]) / n
+    m3 = sum(@view acc[2, :]) / n
     return m3 / m2^2
 end
 
@@ -268,7 +277,13 @@ Fraction of grid cells with δ_R(x) > threshold.
 """
 function exceedance_fraction(delta_R::Array{Float32,3}, threshold::Float64)
     thr = Float32(threshold)
-    return count(>(thr), delta_R) / length(delta_R)
+    n   = length(delta_R)
+    # stride-8 Int64 array (64 B per column) avoids false sharing between threads.
+    counts = zeros(Int, 8, Threads.maxthreadid())
+    @inbounds Threads.@threads :static for i in 1:n
+        counts[1, Threads.threadid()] += delta_R[i] > thr
+    end
+    return sum(@view counts[1, :]) / n
 end
 
 """
@@ -305,7 +320,7 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
         sqrt_pphi_lut[j] = Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
     end
     phi_hat = similar(eta_hat)
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         if k == 0.0
             phi_hat[i] = zero(ComplexF32)
@@ -322,7 +337,7 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
     # eta (N^3 Float32) is no longer needed after rfft(eta) above; reuse as squaring buffer.
     eta .= phi_G .* phi_G
     phi_corr_hat = rfft(eta)
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         phi_corr_hat[i] = k == 0.0 ? zero(ComplexF32) :
                           Float32(F(k)) * phi_corr_hat[i]
@@ -338,7 +353,7 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
     Phi_NG_hat = rfft(phi_G)
 
     delta_hat = similar(phi_hat)
-    @inbounds for i in eachindex(k_mag)
+    @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         delta_hat[i] = k == 0.0 ? zero(ComplexF32) :
                        Float32(poisson_kernel(k, cosmo)) * Phi_NG_hat[i] / norm_factor

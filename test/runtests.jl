@@ -142,9 +142,6 @@ cosmo = planck2015()
         # Nreal=2: n_std is non-negative; mean n unchanged (differencing commutes with mean)
         @test all(r2.n_std .>= 0.0)
         @test r2.n ≈ compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7).n rtol=1e-12
-        # nthreads>1 path: result identical to serial (Threads.@threads on 1 thread)
-        r4 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, nthreads=2)
-        @test r4.f == r2.f
         # Custom generator: NG field with fNL=100 differs from Gaussian at same seed
         gen_ng = (N, L, A, c; seed=42) -> generate_ng_field(N, L, A, c, 100.0; seed=seed)
         r_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, generator=gen_ng)

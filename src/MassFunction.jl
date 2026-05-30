@@ -1,6 +1,6 @@
 module MassFunction
 
-using FFTW: plan_irfft
+using FFTW: plan_irfft, set_num_threads
 using ProgressMeter: Progress, next!
 using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
@@ -72,10 +72,15 @@ so the generator must accept an `anti::Bool=false` keyword.  The built-in genera
 `generate_field` and `generate_ng_field` both support it.  For a custom closure:
     gen = (N,L,A,c; seed=42, anti=false) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=anti)
 
-**Other options**
+**Threading**
 
-`nthreads=1` runs serially. `nthreads>1` parallelises realizations over Julia threads
-(set JULIA_NUM_THREADS before starting Julia; each thread allocates its own field buffers).
+Realizations always run serially.  Intra-realization parallelism is provided at two levels:
+
+- `fftw_threads`: number of threads used by FFTW for the FFT transforms.  Passed directly to
+  `FFTW.set_num_threads`; affects all plans created after this call.  Default 1.
+- Julia threads: the per-element loops (spectral shaping, top-hat windowing, exceedance count,
+  skewness/sigma reductions) automatically use all available Julia threads.  Set
+  JULIA_NUM_THREADS before starting Julia; the current thread count is printed at startup.
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -98,7 +103,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                       n_R::Int=30, seed::Int=42, Nreal::Int=1,
                       generator=generate_field,
                       paired::Bool=false,
-                      nthreads::Int=1,
+                      fftw_threads::Int=1,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
 
@@ -118,11 +123,10 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     k_min_box = 2π / L
     k_nyq     = π * N / L
 
-    parallel = nthreads > 1
-    nactive  = parallel ? Threads.nthreads() : 1
+    set_num_threads(fftw_threads)
     mode_str = paired ? "paired" : "unpaired"
     z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, threads=$nactive")
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
@@ -186,14 +190,8 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         show_progress && next!(prog)
     end
 
-    if parallel
-        Threads.@threads for r in 1:Nreal
-            run_realization(r)
-        end
-    else
-        for r in 1:Nreal
-            run_realization(r)
-        end
+    for r in 1:Nreal
+        run_realization(r)
     end
 
     # f_arr: (n_R, n_z); sigma/s3: (n_R,)
