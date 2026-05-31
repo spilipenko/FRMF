@@ -12,11 +12,12 @@ using Random: MersenneTwister, randn!
 include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
 using .FRMF
 
-const N     = 512
-const L     = 100.0
-const n_R   = 30
-const NWARM = 3
-const NRUNS = 10
+const N            = 512
+const L            = 100.0
+const n_R          = 30
+const NWARM        = 3
+const NRUNS        = 10
+const FFTW_THREADS = parse(Int, get(ENV, "FFTW_NUM_THREADS", "1"))
 
 # Returns mean wall time of f() over NRUNS runs (ms), after NWARM warmup calls.
 function bench(f)
@@ -27,8 +28,8 @@ function bench(f)
 end
 
 function main()
-    nfftw = FFTW.get_num_threads()
-    println("benchmark_pipeline: N=$N, L=$L, n_R=$n_R, FFTW $nfftw thread$(nfftw > 1 ? "s" : ""), $NRUNS timed runs")
+    FFTW.set_num_threads(FFTW_THREADS)
+    println("benchmark_pipeline: N=$N, L=$L, n_R=$n_R, FFTW $FFTW_THREADS thread$(FFTW_THREADS > 1 ? "s" : ""), Julia $(Threads.nthreads()) threads, $NRUNS timed runs")
     println("--")
     println()
 
