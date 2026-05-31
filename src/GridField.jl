@@ -31,11 +31,12 @@ function make_k_grid(N::Int, L::Float64)
     return k_mag, π * N / L
 end
 
-# O(1) linear interpolation in a linear-x spaced LUT (x >= 0), Float32 throughout.
-@inline function _linx_interp(x_step::Float32, vals::Vector{Float32}, x::Float32)
-    j = floor(Int, x / x_step) + 1
+# O(1) linear interpolation in a linear-x spaced LUT, Float32 throughout.
+# x_lo: value at index 1 (pass 0f0 when LUT starts at zero).
+@inline function _linx_interp(x_lo::Float32, x_step::Float32, vals::Vector{Float32}, x::Float32)
+    j = floor(Int, (x - x_lo) / x_step) + 1
     j = clamp(j, 1, length(vals) - 1)
-    t = x / x_step - Float32(j - 1)
+    t = (x - x_lo) / x_step - Float32(j - 1)
     return vals[j] + t * (vals[j+1] - vals[j])
 end
 
@@ -70,10 +71,7 @@ function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42, ant
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = k_mag[i]   # Float32, no conversion needed
         if k > 0f0
-            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
-            j = clamp(j, 1, 9_999)
-            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
-            delta_hat[i] *= sqrt_pk_lut[j] + t * (sqrt_pk_lut[j+1] - sqrt_pk_lut[j])
+            delta_hat[i] *= _linx_interp(k_lo_f32, k_step_f32, sqrt_pk_lut, k)
         else
             delta_hat[i] = zero(ComplexF32)
         end
@@ -109,7 +107,7 @@ function smooth_field_into!(delta_R::Array{Float32,3}, work_hat::Array{ComplexF3
     end
     R_f32 = Float32(R)
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
-        work_hat[i] = delta_hat[i] * _linx_interp(x_step, tophat_lut, k_mag[i] * R_f32)
+        work_hat[i] = delta_hat[i] * _linx_interp(0f0, x_step, tophat_lut, k_mag[i] * R_f32)
     end
     mul!(delta_R, irfft_plan, work_hat)   # in-place IFFT: no allocation
     delta_R .*= norm_factor
@@ -203,10 +201,7 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
         if k == 0f0
             phi_hat[i] = zero(ComplexF32)
         else
-            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
-            j = clamp(j, 1, 9_999)
-            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
-            phi_hat[i] = eta_hat[i] * (sqrt_pphi_lut[j] + t * (sqrt_pphi_lut[j+1] - sqrt_pphi_lut[j]))
+            phi_hat[i] = eta_hat[i] * _linx_interp(k_lo_f32, k_step_f32, sqrt_pphi_lut, k)
         end
     end
 
@@ -326,10 +321,7 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
         if k == 0f0
             phi_hat[i] = zero(ComplexF32)
         else
-            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
-            j = clamp(j, 1, 9_999)
-            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
-            phi_hat[i] = eta_hat[i] * (sqrt_pphi_lut[j] + t * (sqrt_pphi_lut[j+1] - sqrt_pphi_lut[j]))
+            phi_hat[i] = eta_hat[i] * _linx_interp(k_lo_f32, k_step_f32, sqrt_pphi_lut, k)
         end
     end
 
