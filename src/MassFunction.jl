@@ -1,12 +1,12 @@
 module MassFunction
 
-using FFTW: plan_irfft, set_num_threads
+using FFTW: plan_irfft, set_num_threads, MEASURE
 using ProgressMeter: Progress, next!
 using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c
-using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness
+using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness, measure_rms
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -148,7 +148,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
 
         work_hat   = similar(dh_plus)
         delta_R    = Array{Float32}(undef, N, N, N)
-        irfft_plan = plan_irfft(work_hat, N)
+        irfft_plan = plan_irfft(work_hat, N; flags=MEASURE)
 
         if paired
             # Pass 1: smooth plus field over all R; store per-R results in small arrays.
@@ -158,7 +158,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
             for (i, R) in enumerate(R_arr)
                 smooth_field_into!(delta_R, work_hat, dh_plus, k_shared, Float64(R), N, norm, irfft_plan)
                 s3_p[i] = measure_skewness(delta_R)
-                σ_p[i]  = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+                σ_p[i]  = measure_rms(delta_R)
                 for j in 1:n_z
                     f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end
@@ -182,7 +182,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 for j in 1:n_z
                     f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end
-                sigma_meas_per[r, i] = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+                sigma_meas_per[r, i] = measure_rms(delta_R)
                 s3_per[r, i]         = measure_skewness(delta_R)
             end
         end

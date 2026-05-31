@@ -7,7 +7,7 @@ using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, generate_fk_field, measure_skewness
+       generate_ng_field, generate_fk_field, measure_skewness, measure_rms
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -260,6 +260,22 @@ function measure_skewness(delta_R::Array{Float32,3})
         m3 += xi * xi * xi
     end
     return (m3 / n) / (m2 / n)^2
+end
+
+"""
+    measure_rms(delta_R) -> Float64
+
+RMS of the real-space density field: sqrt(⟨δ²⟩). Used as a proxy for σ_M measured
+directly from the smoothed grid.
+"""
+function measure_rms(delta_R::Array{Float32,3})
+    n  = length(delta_R)
+    m2 = 0.0
+    @tturbo for i in 1:n
+        xi = Float64(delta_R[i])
+        m2 += xi * xi
+    end
+    return sqrt(m2 / n)
 end
 
 """

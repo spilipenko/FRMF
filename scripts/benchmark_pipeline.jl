@@ -200,7 +200,7 @@ function main()
     @printf("  %-26s %8.2f ms\n", "measure_skewness", t_sk)
 
     t_sig = bench() do
-        sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+        measure_rms(delta_R)
     end
     @printf("  %-26s %8.2f ms\n", "sigma measurement", t_sig)
 
