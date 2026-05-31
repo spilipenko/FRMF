@@ -3,6 +3,7 @@ module GridField
 using FFTW
 using LinearAlgebra: mul!
 using Random: MersenneTwister
+using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
@@ -251,18 +252,14 @@ For a Gaussian field, S₃ = 0 in expectation; finite-sample noise scales as 1/�
 """
 function measure_skewness(delta_R::Array{Float32,3})
     n  = length(delta_R)
-    # maxthreadid() covers both :default and :interactive pools; avoids out-of-bounds threadid().
-    # 8 Float64 per column = 64 B = one cache line; avoids false sharing between threads.
-    acc = zeros(Float64, 8, Threads.maxthreadid())
-    @inbounds Threads.@threads :static for i in 1:n
-        tid = Threads.threadid()
-        xi  = Float64(delta_R[i])
-        acc[1, tid] += xi * xi
-        acc[2, tid] += xi * xi * xi
+    m2 = 0.0
+    m3 = 0.0
+    @tturbo for i in 1:n
+        xi = Float64(delta_R[i])
+        m2 += xi * xi
+        m3 += xi * xi * xi
     end
-    m2 = sum(@view acc[1, :]) / n
-    m3 = sum(@view acc[2, :]) / n
-    return m3 / m2^2
+    return (m3 / n) / (m2 / n)^2
 end
 
 """
@@ -273,12 +270,11 @@ Fraction of grid cells with δ_R(x) > threshold.
 function exceedance_fraction(delta_R::Array{Float32,3}, threshold::Float64)
     thr = Float32(threshold)
     n   = length(delta_R)
-    # stride-8 Int64 array (64 B per column) avoids false sharing between threads.
-    counts = zeros(Int, 8, Threads.maxthreadid())
-    @inbounds Threads.@threads :static for i in 1:n
-        counts[1, Threads.threadid()] += delta_R[i] > thr
+    count = 0
+    @tturbo for i in 1:n
+        count += delta_R[i] > thr
     end
-    return sum(@view counts[1, :]) / n
+    return count / n
 end
 
 """
