@@ -31,20 +31,11 @@ function make_k_grid(N::Int, L::Float64)
     return k_mag, π * N / L
 end
 
-# O(1) linear interpolation in a log-k spaced LUT (k > 0).
-@inline function _logk_interp(lk_lo::Float64, lk_step::Float64, vals::Vector{Float32}, k::Float64)
-    lk = log(k)
-    j  = floor(Int, (lk - lk_lo) / lk_step) + 1
-    j  = clamp(j, 1, length(vals) - 1)
-    t  = Float32((lk - lk_lo) / lk_step - (j - 1))
-    return vals[j] + t * (vals[j+1] - vals[j])
-end
-
-# O(1) linear interpolation in a linear-x spaced LUT (x >= 0).
-@inline function _linx_interp(x_step::Float64, vals::Vector{Float32}, x::Float64)
+# O(1) linear interpolation in a linear-x spaced LUT (x >= 0), Float32 throughout.
+@inline function _linx_interp(x_step::Float32, vals::Vector{Float32}, x::Float32)
     j = floor(Int, x / x_step) + 1
     j = clamp(j, 1, length(vals) - 1)
-    t = Float32(x / x_step - (j - 1))
+    t = x / x_step - Float32(j - 1)
     return vals[j] + t * (vals[j+1] - vals[j])
 end
 
@@ -68,17 +59,21 @@ function generate_field(N::Int, L::Float64, A::Float64, cosmo; seed::Int=42, ant
     delta_hat = rfft(eta)                  # ComplexF32, shape (N÷2+1, N, N)
     k_mag, _ = make_k_grid(N, L)          # Float32, shape (N÷2+1, N, N)
 
-    # 1-D log-k LUT for sqrt(P(k)): 10_000 points over [k_min, sqrt(3)*k_nyq], <1e-4 rel error.
-    k_lo = 2π / L;  k_hi = sqrt(3.0) * (π * N / L)
-    lk_lo = log(k_lo);  lk_step = (log(k_hi) - lk_lo) / 9_999
+    # 1-D linear-k LUT for sqrt(P(k)): 10_000 points over [k_min, sqrt(3)*k_nyq], <1e-4 rel error.
+    k_lo_f32   = Float32(2π / L)
+    k_hi_f32   = Float32(sqrt(3.0) * (π * N / L))
+    k_step_f32 = (k_hi_f32 - k_lo_f32) / 9_999f0
     sqrt_pk_lut = Vector{Float32}(undef, 10_000)
     for j in 1:10_000
-        sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(exp(lk_lo + (j-1)*lk_step), A, cosmo)))
+        sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(Float64(k_lo_f32 + (j-1) * k_step_f32), A, cosmo)))
     end
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
-        k = Float64(k_mag[i])
-        if k > 0.0
-            delta_hat[i] *= _logk_interp(lk_lo, lk_step, sqrt_pk_lut, k)
+        k = k_mag[i]   # Float32, no conversion needed
+        if k > 0f0
+            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
+            j = clamp(j, 1, 9_999)
+            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
+            delta_hat[i] *= sqrt_pk_lut[j] + t * (sqrt_pk_lut[j+1] - sqrt_pk_lut[j])
         else
             delta_hat[i] = zero(ComplexF32)
         end
@@ -105,15 +100,16 @@ function smooth_field_into!(delta_R::Array{Float32,3}, work_hat::Array{ComplexF3
                              R::Float64, N::Int, norm_factor::Float32, irfft_plan)
     # 1-D linear-x LUT for tophat_window(k*R): 10_000 points over [0, sqrt(3)*k_nyq*R].
     # k_mag[end,1,1] = k_nyq from rfftfreq layout (kx_max, ky=0, kz=0).
-    k_nyq  = Float64(k_mag[end, 1, 1])
-    x_step = sqrt(3.0) * k_nyq * R / 9_999
+    k_nyq  = k_mag[end, 1, 1]   # Float32
+    x_step = Float32(sqrt(3.0)) * k_nyq * Float32(R) / 9_999f0
     tophat_lut = Vector{Float32}(undef, 10_000)
     tophat_lut[1] = 1.0f0
     for j in 2:10_000
-        tophat_lut[j] = Float32(tophat_window((j-1) * x_step))
+        tophat_lut[j] = Float32(tophat_window(Float64((j-1) * x_step)))
     end
+    R_f32 = Float32(R)
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
-        work_hat[i] = delta_hat[i] * _linx_interp(x_step, tophat_lut, Float64(k_mag[i]) * R)
+        work_hat[i] = delta_hat[i] * _linx_interp(x_step, tophat_lut, k_mag[i] * R_f32)
     end
     mul!(delta_R, irfft_plan, work_hat)   # in-place IFFT: no allocation
     delta_R .*= norm_factor
@@ -191,22 +187,26 @@ function generate_ng_field(N::Int, L::Float64, A::Float64, cosmo, fNL::Float64;
     k_mag, _ = make_k_grid(N, L)
     norm_factor = Float32(Float64(N)^1.5 / L^1.5)
 
-    # Step 1: φ̂_G with spectrum P_Φ = P(k)/M(k)²; 1-D log-k LUT for the amplitude.
-    k_lo = 2π / L;  k_hi = sqrt(3.0) * (π * N / L)
-    lk_lo = log(k_lo);  lk_step = (log(k_hi) - lk_lo) / 9_999
+    # Step 1: φ̂_G with spectrum P_Φ = P(k)/M(k)²; 1-D linear-k LUT for the amplitude.
+    k_lo_f32   = Float32(2π / L)
+    k_hi_f32   = Float32(sqrt(3.0) * (π * N / L))
+    k_step_f32 = (k_hi_f32 - k_lo_f32) / 9_999f0
     sqrt_pphi_lut = Vector{Float32}(undef, 10_000)
     for j in 1:10_000
-        k = exp(lk_lo + (j-1)*lk_step)
+        k = Float64(k_lo_f32 + (j-1) * k_step_f32)
         Mk = poisson_kernel(k, cosmo)
         sqrt_pphi_lut[j] = Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
     end
     phi_hat = similar(eta_hat)
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
-        k = Float64(k_mag[i])
-        if k == 0.0
+        k = k_mag[i]   # Float32, no conversion needed
+        if k == 0f0
             phi_hat[i] = zero(ComplexF32)
         else
-            phi_hat[i] = eta_hat[i] * _logk_interp(lk_lo, lk_step, sqrt_pphi_lut, k)
+            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
+            j = clamp(j, 1, 9_999)
+            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
+            phi_hat[i] = eta_hat[i] * (sqrt_pphi_lut[j] + t * (sqrt_pphi_lut[j+1] - sqrt_pphi_lut[j]))
         end
     end
 
@@ -310,22 +310,26 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
     k_mag, _ = make_k_grid(N, L)
     norm_factor = Float32(Float64(N)^1.5 / L^1.5)
 
-    # Step 1: phi_hat_G with spectrum P_phi = P(k)/M(k)^2; 1-D log-k LUT for the amplitude.
-    k_lo = 2π / L;  k_hi = sqrt(3.0) * (π * N / L)
-    lk_lo = log(k_lo);  lk_step = (log(k_hi) - lk_lo) / 9_999
+    # Step 1: phi_hat_G with spectrum P_phi = P(k)/M(k)^2; 1-D linear-k LUT for the amplitude.
+    k_lo_f32   = Float32(2π / L)
+    k_hi_f32   = Float32(sqrt(3.0) * (π * N / L))
+    k_step_f32 = (k_hi_f32 - k_lo_f32) / 9_999f0
     sqrt_pphi_lut = Vector{Float32}(undef, 10_000)
     for j in 1:10_000
-        k = exp(lk_lo + (j-1)*lk_step)
+        k = Float64(k_lo_f32 + (j-1) * k_step_f32)
         Mk = poisson_kernel(k, cosmo)
         sqrt_pphi_lut[j] = Float32(sqrt(power_spectrum(k, A, cosmo) / Mk^2))
     end
     phi_hat = similar(eta_hat)
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
-        k = Float64(k_mag[i])
-        if k == 0.0
+        k = k_mag[i]   # Float32, no conversion needed
+        if k == 0f0
             phi_hat[i] = zero(ComplexF32)
         else
-            phi_hat[i] = eta_hat[i] * _logk_interp(lk_lo, lk_step, sqrt_pphi_lut, k)
+            j = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
+            j = clamp(j, 1, 9_999)
+            t = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
+            phi_hat[i] = eta_hat[i] * (sqrt_pphi_lut[j] + t * (sqrt_pphi_lut[j+1] - sqrt_pphi_lut[j]))
         end
     end
 

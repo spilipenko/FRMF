@@ -56,32 +56,32 @@ function main()
     k_mag, _ = make_k_grid(N, L)
 
     # Pre-build the sqrt_pk LUT (matches what generate_field now does internally)
-    k_lo = 2π / L;  k_hi = sqrt(3.0) * (π * N / L)
-    lk_lo = log(k_lo);  lk_step = (log(k_hi) - lk_lo) / 9_999
+    k_lo_f32   = Float32(2π / L)
+    k_hi_f32   = Float32(sqrt(3.0) * (π * N / L))
+    k_step_f32 = (k_hi_f32 - k_lo_f32) / 9_999f0
     sqrt_pk_lut = Vector{Float32}(undef, 10_000)
     for j in 1:10_000
-        sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(exp(lk_lo + (j-1)*lk_step), A, cosmo)))
+        sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(Float64(k_lo_f32 + (j-1) * k_step_f32), A, cosmo)))
     end
 
     # Pre-build the tophat LUT at R_mid (matches what smooth_field_into! now does internally)
-    k_nyq_val  = Float64(k_mag[end, 1, 1])
-    x_step_mid = sqrt(3.0) * k_nyq_val * R_mid / 9_999
+    k_nyq_f32  = k_mag[end, 1, 1]   # Float32
+    x_step_mid = Float32(sqrt(3.0)) * k_nyq_f32 * Float32(R_mid) / 9_999f0
     tophat_lut = Vector{Float32}(undef, 10_000)
     tophat_lut[1] = 1.0f0
     for j in 2:10_000
-        tophat_lut[j] = Float32(tophat_window((j-1) * x_step_mid))
+        tophat_lut[j] = Float32(tophat_window(Float64((j-1) * x_step_mid)))
     end
 
-    # Build a spectrally-shaped delta_hat_g for the per-R benchmarks (using new LUT path)
+    # Build a spectrally-shaped delta_hat_g for the per-R benchmarks (linear-k LUT, Float32)
     randn!(rng, eta)
     mul!(out_hat, rfft_plan, eta)
     @inbounds for i in eachindex(k_mag)
-        k = Float64(k_mag[i])
-        if k > 0.0
-            lk = log(k)
-            j  = floor(Int, (lk - lk_lo) / lk_step) + 1
+        k = k_mag[i]   # Float32
+        if k > 0f0
+            j  = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
             j  = clamp(j, 1, 9_999)
-            t  = Float32((lk - lk_lo) / lk_step - (j-1))
+            t  = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
             out_hat[i] *= sqrt_pk_lut[j] + t * (sqrt_pk_lut[j+1] - sqrt_pk_lut[j])
         else
             out_hat[i] = zero(ComplexF32)
@@ -89,13 +89,14 @@ function main()
     end
     delta_hat_g = copy(out_hat)  # frozen shaped field for per-R loops
 
+    R_mid_f32 = Float32(R_mid)
     # Prime work_hat and delta_R at R_mid so per-R benchmarks start from a valid state
     @inbounds for i in eachindex(k_mag)
         work_hat[i] = delta_hat_g[i] * begin
-            x = Float64(k_mag[i]) * R_mid
+            x = k_mag[i] * R_mid_f32   # Float32
             j = floor(Int, x / x_step_mid) + 1
             j = clamp(j, 1, 9_999)
-            t = Float32(x / x_step_mid - (j-1))
+            t = x / x_step_mid - Float32(j - 1)
             tophat_lut[j] + t * (tophat_lut[j+1] - tophat_lut[j])
         end
     end
@@ -123,26 +124,25 @@ function main()
 
     t_lut_build = bench() do
         for j in 1:10_000
-            sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(exp(lk_lo + (j-1)*lk_step), A, cosmo)))
+            sqrt_pk_lut[j] = Float32(sqrt(power_spectrum(Float64(k_lo_f32 + (j-1) * k_step_f32), A, cosmo)))
         end
     end
     @printf("  %-26s %8.2f ms   (10K P(k) evals, replaces spectral shaping)\n", "sqrt_pk LUT build", t_lut_build)
 
     t_shape = bench() do
         @inbounds for i in eachindex(k_mag)
-            k = Float64(k_mag[i])
-            if k > 0.0
-                lk = log(k)
-                j  = floor(Int, (lk - lk_lo) / lk_step) + 1
+            k = k_mag[i]   # Float32, no conversion
+            if k > 0f0
+                j  = floor(Int, (k - k_lo_f32) / k_step_f32) + 1
                 j  = clamp(j, 1, 9_999)
-                t2 = Float32((lk - lk_lo) / lk_step - (j-1))
+                t2 = (k - k_lo_f32) / k_step_f32 - Float32(j - 1)
                 out_hat[i] *= sqrt_pk_lut[j] + t2 * (sqrt_pk_lut[j+1] - sqrt_pk_lut[j])
             else
                 out_hat[i] = zero(ComplexF32)
             end
         end
     end
-    @printf("  %-26s %8.2f ms   (LUT interp, was spectral shaping)\n", "shaping loop (LUT)", t_shape)
+    @printf("  %-26s %8.2f ms   (linear-k LUT interp, no log(k))\n", "shaping loop (LUT)", t_shape)
 
     t_plan = bench() do
         plan_irfft(work_hat, N; flags=FFTW.MEASURE)
@@ -162,21 +162,21 @@ function main()
     t_tophat_build = bench() do
         tophat_lut[1] = 1.0f0
         for j in 2:10_000
-            tophat_lut[j] = Float32(tophat_window((j-1) * x_step_mid))
+            tophat_lut[j] = Float32(tophat_window(Float64((j-1) * x_step_mid)))
         end
     end
     @printf("  %-26s %8.2f ms   (10K tophat evals, replaces first part of window loop)\n", "tophat LUT build", t_tophat_build)
 
     t_win = bench() do
         @inbounds for i in eachindex(k_mag)
-            x  = Float64(k_mag[i]) * R_mid
+            x  = k_mag[i] * R_mid_f32   # Float32, no conversion
             j  = floor(Int, x / x_step_mid) + 1
             j  = clamp(j, 1, 9_999)
-            t2 = Float32(x / x_step_mid - (j-1))
+            t2 = x / x_step_mid - Float32(j - 1)
             work_hat[i] = delta_hat_g[i] * (tophat_lut[j] + t2 * (tophat_lut[j+1] - tophat_lut[j]))
         end
     end
-    @printf("  %-26s %8.2f ms   (LUT interp, was window loop)\n", "window loop (LUT)", t_win)
+    @printf("  %-26s %8.2f ms   (Float32 LUT interp, no Float64 conv)\n", "window loop (LUT)", t_win)
 
     t_irfft = bench() do
         mul!(delta_R, irfft_plan, work_hat)
