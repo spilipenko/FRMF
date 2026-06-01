@@ -26,7 +26,7 @@ export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance
 export mass_from_R, R_from_mass, compute_frmf
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,
-       make_fnl_tanh,
+       make_fnl_tanh, make_fnl_step, make_fnl_powerlaw, make_fnl_gaussian,
        skewness_integrals_running, reduced_skewness_s3_running, s3_deriv_dlnsig_running,
        ratio_lv_running, ratio_mvj_running, ratio_grossi_running
 

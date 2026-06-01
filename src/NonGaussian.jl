@@ -9,7 +9,7 @@ using ..GrowthFactor: delta_c
 
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,
-       make_fnl_tanh,
+       make_fnl_tanh, make_fnl_step, make_fnl_powerlaw, make_fnl_gaussian,
        skewness_integrals_running, reduced_skewness_s3_running, s3_deriv_dlnsig_running,
        ratio_lv_running, ratio_mvj_running, ratio_grossi_running
 
@@ -162,6 +162,55 @@ function make_fnl_tanh(fnl_max::Float64, fnl0::Float64, cosmo;
     R_abs = abs(fnl0 / fnl_max)
     alpha = atanh(R_abs^(1.0 / n_ng))
     return k -> fnl_max * tanh(alpha * k / k0)^n_ng
+end
+
+"""
+    make_fnl_step(fNL; alpha=1.0, sigma=0.1, k_min=0.15, direction=1) -> (k -> Float64)
+
+Smooth step in k (all scales in h Mpc⁻¹):
+
+  F(k) = fNL / (1 + alpha) * [1 + tanh(direction * alpha * (k - k_min) / sigma)]
+
+- direction = +1  (default): UV step — F rises from ~0 at k << k_min to fNL at k >> k_min.
+- direction = -1:            IR step — F falls from fNL at k << k_min to ~0 at k >> k_min.
+- alpha controls sharpness relative to sigma; larger alpha → steeper step.
+- sigma is the transition width in h Mpc⁻¹; k_min is the centre in h Mpc⁻¹.
+"""
+function make_fnl_step(fNL::Float64;
+                        alpha::Float64=1.0, sigma::Float64=0.1,
+                        k_min::Float64=0.15, direction::Int=1)
+    direction in (1, -1) || error("direction must be +1 or -1")
+    return k -> fNL / (1.0 + alpha) * (1.0 + tanh(direction * alpha * (k - k_min) / sigma))
+end
+
+"""
+    make_fnl_powerlaw(fNL, spectral_index; k_pivot=0.1) -> (k -> Float64)
+
+Power-law scale dependence (k in h Mpc⁻¹):
+
+  F(k) = fNL * (k / k_pivot)^spectral_index
+
+spectral_index > 0: more NG toward small scales; < 0: toward large scales.
+Default pivot k_pivot = 0.1 h Mpc⁻¹.
+"""
+function make_fnl_powerlaw(fNL::Float64, spectral_index::Float64;
+                            k_pivot::Float64=0.1)
+    return k -> fNL * (k / k_pivot)^spectral_index
+end
+
+"""
+    make_fnl_gaussian(fNL_peak, k0; sigma_lnk=1.0) -> (k -> Float64)
+
+Gaussian peak in log-k (k in h Mpc⁻¹):
+
+  F(k) = fNL_peak * exp(-0.5 * (ln(k / k0) / sigma_lnk)^2)
+
+NG is concentrated near scale k0 with log-width sigma_lnk.
+Default sigma_lnk = 1.0 (one decade half-width at 1/sqrt(e)).
+"""
+function make_fnl_gaussian(fNL_peak::Float64, k0::Float64;
+                            sigma_lnk::Float64=1.0)
+    return k -> fNL_peak * exp(-0.5 * (log(k / k0) / sigma_lnk)^2)
 end
 
 """

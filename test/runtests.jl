@@ -459,3 +459,73 @@ end
     @test ratio_lv_running(M, 0.0, F_zero, A, cosmo; Nk=20, Nmu=6) ≈ 1.0 atol=1e-10
     @test ratio_mvj_running(M, 0.0, F_zero, A, cosmo; Nk=20, Nmu=6) ≈ 1.0 atol=1e-10
 end
+
+@testset "Phase 5: make_fnl_step" begin
+    cosmo = planck2015()
+    A     = normalize_amplitude(cosmo)
+
+    # UV step (direction=+1, defaults: alpha=1, sigma=0.1, k_min=0.15)
+    F_uv = make_fnl_step(100.0)
+    # At centre k_min: tanh(0) = 0, so F = fNL/(1+alpha) = 50
+    @test F_uv(0.15) ≈ 50.0 atol=1e-10
+    # 10 sigma above k_min: tanh(10) ≈ 1, so F ≈ fNL
+    @test F_uv(0.15 + 10 * 0.1) ≈ 100.0 rtol=1e-4
+    # Monotonically increasing
+    @test F_uv(0.05) < F_uv(0.15) < F_uv(0.5)
+
+    # IR step (direction=-1): mirror image
+    F_ir = make_fnl_step(100.0; direction=-1)
+    @test F_ir(0.15) ≈ 50.0 atol=1e-10
+    @test F_ir(0.15 + 10 * 0.1) ≈ 0.0 atol=1e-4  # ~0 far above k_min
+    @test F_ir(0.05) > F_ir(0.15) > F_ir(0.5)     # monotonically decreasing
+
+    # UV + IR are symmetric around k_min
+    @test F_uv(0.2) + F_ir(0.2) ≈ 100.0 atol=1e-10
+
+    # Negative fNL flips sign
+    @test make_fnl_step(-100.0)(0.15 + 10 * 0.1) < 0.0
+
+    # Invalid direction
+    @test_throws ErrorException make_fnl_step(100.0; direction=0)
+
+    @test isfinite(ratio_lv_running(1e13, 0.0, F_uv, A, cosmo; Nk=40, Nmu=8))
+end
+
+@testset "Phase 5: make_fnl_powerlaw" begin
+    cosmo = planck2015()
+    A     = normalize_amplitude(cosmo)
+
+    F = make_fnl_powerlaw(100.0, 1.0)    # linear in k, pivot 0.1 h/Mpc
+    @test F(0.1)  ≈ 100.0 atol=1e-10    # F = fNL at pivot
+    @test F(0.2)  ≈ 200.0 atol=1e-10    # doubles when k doubles (n=1)
+    @test F(0.05) ≈  50.0 atol=1e-10
+
+    # Negative spectral index: larger F at large scales
+    F_neg = make_fnl_powerlaw(100.0, -1.0)
+    @test F_neg(0.05) > F_neg(0.1) > F_neg(0.2)
+
+    # Custom pivot
+    F_piv = make_fnl_powerlaw(100.0, 2.0; k_pivot=0.2)
+    @test F_piv(0.2) ≈ 100.0 atol=1e-10
+    @test F_piv(0.4) ≈ 400.0 atol=1e-10  # 2x k → 4x F for n=2
+
+    @test isfinite(ratio_lv_running(1e13, 0.0, F, A, cosmo; Nk=40, Nmu=8))
+end
+
+@testset "Phase 5: make_fnl_gaussian" begin
+    cosmo = planck2015()
+    A     = normalize_amplitude(cosmo)
+
+    F = make_fnl_gaussian(100.0, 0.1)     # peak at k0=0.1 h/Mpc, sigma_lnk=1.0
+    @test F(0.1)             ≈ 100.0 atol=1e-10           # peak
+    @test F(0.1 * exp(1.0))  ≈ 100.0 * exp(-0.5) rtol=1e-10  # 1-sigma point
+    @test F(1e-6) < 1e-10                                  # negligible far below peak
+    @test F(1e4)  < 1e-10                                  # negligible far above peak
+
+    # Narrower peak: same 1-sigma value, smaller tails
+    F_narrow = make_fnl_gaussian(100.0, 0.1; sigma_lnk=0.1)
+    @test F_narrow(0.1 * exp(0.1)) ≈ 100.0 * exp(-0.5) rtol=1e-10
+    @test F_narrow(0.1 * exp(1.0)) < F(0.1 * exp(1.0))   # narrower → smaller at 1 dex
+
+    @test isfinite(ratio_lv_running(1e13, 0.0, F, A, cosmo; Nk=40, Nmu=8))
+end
