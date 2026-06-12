@@ -74,8 +74,9 @@ Always run with `--project=.` from the repo root.
 
 ```
 FRMF/
+├── README.md                    # GitHub README: install, usage, examples
 ├── Project.toml                 # dependencies: FFTW, QuadGK, SpecialFunctions,
-│                                #   PyPlot, IJulia, Statistics, Random, ProgressMeter
+│                                #   PyPlot, IJulia, Statistics, Random, ProgressMeter, LoopVectorization
 ├── Manifest.toml
 ├── src/
 │   ├── FRMF.jl                  # top-level module; includes and re-exports all submodules
@@ -87,20 +88,23 @@ FRMF/
 │   ├── PressSchechter.jl        # ps_hmf, ps_exceedance,
 │   │                            #   ps_hmf_box, ps_exceedance_box (box-limited σ variants)
 │   ├── GridField.jl             # make_k_grid, generate_field (rfft), smooth_field,
-│   │                            #   exceedance_fraction, generate_ng_field, measure_skewness
+│   │                            #   exceedance_fraction, generate_ng_field, measure_skewness,
+│   │                            #   measure_rms; GPU AbstractArray dispatch via _tophat_w32
 │   ├── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf
 │   └── NonGaussian.jl           # skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
-│                                #   ratio_lv, ratio_mvj, ratio_grossi
+│                                #   ratio_lv, ratio_mvj, ratio_grossi; make_fnl_* constructors
 ├── notebooks/
 │   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
 │   ├── phase3-skewness.ipynb             # Phase 3 skewness: measured S3 vs Biagetti fit, paired noise floor
 │   ├── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
 │   ├── phase3-multiz-plots.ipynb         # Plots from multi-z run; loads results/multiz.jls
-│   └── phase4-running-fnl.ipynb          # Phase 4: Baldi tanh model S3 and HMF ratio
+│   ├── phase4-running-fnl.ipynb          # Phase 4: Baldi tanh model S3 and HMF ratio
+│   └── phase5-running-fnl.ipynb          # Phase 5: step/powerlaw/Gaussian F(k) models
 ├── scripts/                              # Non-interactive runners for remote/HPC use
 │   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
-│   └── benchmark.jl                      # Timing benchmark for N=256..2048
+│   ├── benchmark.jl                      # Timing benchmark for N=256..2048
+│   └── benchmark_pipeline.jl             # Per-step pipeline breakdown for a single realization
 ├── results/                              # Output files from scripts (gitignored except .gitkeep)
 └── test/
     └── runtests.jl              # unit tests covering all submodules
@@ -113,6 +117,7 @@ Scripts in `scripts/` are designed to run non-interactively on remote machines:
 ```
 julia --project=. scripts/run_multiz.jl [output.jls]
 JULIA_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
+FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark_pipeline.jl
 ```
 
 Two hard rules for all scripts:
@@ -127,9 +132,9 @@ Two hard rules for all scripts:
 | `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude`, `poisson_kernel` | All integrals in log-k via QuadGK; `poisson_kernel` M(k) = 2k²T(k)×3000²/(3Ω_m) |
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
-| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `generate_fk_field`, `measure_skewness` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field`: constant f_NL (Phase 3). `generate_fk_field(N,L,A,cosmo,F)`: scale-dependent F(k) (Phase 4/5); applies F(k)·FFT[φ_G²] in Fourier space then adds to φ_G. Both accept `anti::Bool=false`. |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; `nthreads>1` parallelises via `Threads.@threads`. **Multi-z**: `z` may be scalar or `AbstractVector`; scalar gives 1D arrays (backward compatible), vector gives 2D (n_R × n_z) for `f`, `n`, `n_std`, `nu`, `dc`, plus `z` field in returned tuple; expensive field generation and smoothing run only once |
-| `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi`; `make_fnl_tanh`, `skewness_integrals_running`, `reduced_skewness_s3_running`, `s3_deriv_dlnsig_running`, `ratio_lv_running`, `ratio_mvj_running`, `ratio_grossi_running` | Constant-fNL functions (Phase 3) and running-F(k) variants (Phase 4/5). `make_fnl_tanh(fnl_max, fnl0, cosmo)` returns a closure for the Baldi tanh model. Running integrals: `2(I_A+2*I_B)/σ^4`; agree with constant-fNL result to ~5% on a finite k-grid. |
+| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `generate_fk_field`, `measure_skewness`, `measure_rms` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field`: constant f_NL (Phase 3). `generate_fk_field(N,L,A,cosmo,F)`: scale-dependent F(k) (Phase 4/5); applies F(k)·FFT[φ_G²] in Fourier space then adds to φ_G. Both accept `anti::Bool=false`. **GPU dispatch**: `smooth_field_into!`, `exceedance_fraction`, `measure_skewness`, `measure_rms` all have `AbstractArray` overloads (GPU path) alongside the `Array{Float32,3}` methods (`@tturbo` CPU path). `_tophat_w32` is a GPU-callable Float32 top-hat kernel used in the AbstractArray path. |
+| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; intra-realization parallelism via Julia threads and FFTW threads. **Multi-z**: `z` may be scalar or `AbstractVector`; scalar gives 1D arrays (backward compatible), vector gives 2D (n_R × n_z) for `f`, `n`, `n_std`, `nu`, `dc`, plus `z` field in returned tuple; expensive field generation and smoothing run only once. **GPU**: `to_device=identity` (default, CPU); pass `CuArray` or `ROCArray` to run the smoothing loop on GPU — see GPU section below. |
+| `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi`; `make_fnl_tanh`, `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; `skewness_integrals_running`, `reduced_skewness_s3_running`, `s3_deriv_dlnsig_running`, `ratio_lv_running`, `ratio_mvj_running`, `ratio_grossi_running` | Constant-fNL functions (Phase 3) and running-F(k) variants (Phase 4/5). `make_fnl_tanh(fnl_max, fnl0, cosmo)` returns a closure for the Baldi tanh model. `make_fnl_step/powerlaw/gaussian` are Phase 5 F(k) constructors. Running integrals: `2(I_A+2*I_B)/σ^4`; agree with constant-fNL result to ~5% on a finite k-grid. |
 
 ### Key Physics Conventions
 
@@ -199,5 +204,25 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 | 2 | Complete | Convergence study: vary N, L, N_real |
 | 3 | Complete | Constant f_NL: field generation, skewness, analytical ratios, FRMF n_NG/n_G notebook done; correct comparison methodology established (Gaussian FRMF denominator) |
 | 5B | Complete | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`); integrated into phase3 notebooks |
-| 4 | In progress | Running f_NL (Baldi et al. 2024 tanh model): `generate_fk_field`, `make_fnl_tanh`, running S3 integrals (I_A, I_B), `ratio_*_running`; notebook phase4-running-fnl.ipynb |
-| 5 | Planned | General running non-Gaussianity (arbitrary F(k)) |
+| 4 | Complete | Running f_NL (Baldi et al. 2024 tanh model): `generate_fk_field`, `make_fnl_tanh`, running S3 integrals (I_A, I_B), `ratio_*_running`; notebook phase4-running-fnl.ipynb |
+| 5 | Complete | General running non-Gaussianity (arbitrary F(k)): `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; notebook phase5-running-fnl.ipynb |
+
+### GPU Acceleration
+
+The smoothing loop (top-hat multiply + irfft + reductions) can run on GPU by passing `to_device` to `compute_frmf`. Field generation always runs on CPU.
+
+```julia
+using CUDA                 # or: using AMDGPU (then to_device=ROCArray)
+result = compute_frmf(N, L, z, cosmo; to_device=CuArray)
+```
+
+**How it works** — dispatch on array type, no GPU packages in FRMF's own dependencies:
+- `to_device` wraps `delta_hat` and `k_mag` into GPU arrays once per realization/run.
+- `smooth_field_into!(AbstractArray, ...)` uses `@. work_hat = delta_hat * _tophat_w32(k_mag * R)` — Julia fuses this into one GPU kernel; no LUT needed because GPU sin/cos are hardware-native.
+- `exceedance_fraction`, `measure_skewness`, `measure_rms` on `AbstractArray` use `mapreduce`, which dispatches to cuBLAS/rocBLAS reduction kernels automatically.
+- `_make_irfft_plan(w::Array, N)` uses `FFTW.MEASURE`; `_make_irfft_plan(w::AbstractArray, N)` uses plain `plan_irfft` (dispatches to cuFFT/rocFFT via AbstractFFTs).
+- CPU path (`to_device=identity`) is unchanged: `Array{Float32,3}` methods with `@tturbo` reductions and LUT-based window loop still dispatch correctly.
+
+**CUDA/AMDGPU are not in Project.toml** — they are loaded by the user. Adding them via `Pkg.add` would make them hard dependencies (requiring GPU hardware on every machine). Instead, install them in your global Julia environment once and load before calling `compute_frmf`.
+
+**Approximate VRAM**: N=256 ~230 MB, N=512 ~1.85 GB, N=1024 ~15 GB.
