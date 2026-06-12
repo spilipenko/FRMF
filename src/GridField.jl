@@ -41,6 +41,12 @@ end
     return vals[j] + t * (vals[j+1] - vals[j])
 end
 
+# GPU-compatible Float32 top-hat kernel. Called per-element via broadcast in the GPU path;
+# sin/cos are hardware-native on CUDA/ROCm so no LUT is needed.
+@inline function _tophat_w32(x::Float32)
+    x < 1f-3 ? 1f0 - x*x/10f0 : 3f0*(sin(x) - x*cos(x)) / (x*x*x)
+end
+
 """
     generate_field(N, L, A, cosmo; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
 
@@ -111,6 +117,17 @@ function smooth_field_into!(delta_R::Array{Float32,3}, work_hat::Array{ComplexF3
         work_hat[i] = delta_hat[i] * _linx_interp(0f0, x_step, tophat_lut, k_mag[i] * R_f32)
     end
     mul!(delta_R, irfft_plan, work_hat)   # in-place IFFT: no allocation
+    delta_R .*= norm_factor
+    return delta_R
+end
+
+# GPU path: no LUT; direct _tophat_w32 per element via broadcast fusion into one kernel.
+function smooth_field_into!(delta_R::AbstractArray, work_hat::AbstractArray,
+                             delta_hat::AbstractArray, k_mag::AbstractArray,
+                             R::Float64, N::Int, norm_factor::Float32, irfft_plan)
+    R_f32 = Float32(R)
+    @. work_hat = delta_hat * _tophat_w32(k_mag * R_f32)
+    mul!(delta_R, irfft_plan, work_hat)
     delta_R .*= norm_factor
     return delta_R
 end
@@ -262,6 +279,14 @@ function measure_skewness(delta_R::Array{Float32,3})
     return (m3 / n) / (m2 / n)^2
 end
 
+# GPU path for measure_skewness: two mapreduce passes, accumulate Float32 on GPU.
+function measure_skewness(delta_R::AbstractArray)
+    n  = length(delta_R)
+    m2 = Float64(mapreduce(x -> x*x,   +, delta_R)) / n
+    m3 = Float64(mapreduce(x -> x*x*x, +, delta_R)) / n
+    return m3 / m2^2
+end
+
 """
     measure_rms(delta_R) -> Float64
 
@@ -278,6 +303,11 @@ function measure_rms(delta_R::Array{Float32,3})
     return sqrt(m2 / n)
 end
 
+# GPU path for measure_rms.
+function measure_rms(delta_R::AbstractArray)
+    return sqrt(Float64(mapreduce(x -> x*x, +, delta_R)) / length(delta_R))
+end
+
 """
     exceedance_fraction(delta_R, threshold) -> Float64
 
@@ -291,6 +321,12 @@ function exceedance_fraction(delta_R::Array{Float32,3}, threshold::Float64)
         count += delta_R[i] > thr
     end
     return count / n
+end
+
+# GPU path for exceedance_fraction.
+function exceedance_fraction(delta_R::AbstractArray, threshold::Float64)
+    thr = Float32(threshold)
+    return Float64(mapreduce(x -> x > thr, +, delta_R)) / length(delta_R)
 end
 
 """

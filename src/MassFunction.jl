@@ -10,6 +10,10 @@ using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_f
 
 export mass_from_R, R_from_mass, compute_frmf
 
+# CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
+_make_irfft_plan(w::Array{ComplexF32}, N) = plan_irfft(w, N; flags=MEASURE)
+_make_irfft_plan(w::AbstractArray, N)     = plan_irfft(w, N)
+
 """
     mass_from_R(R, cosmo) -> Float64
 
@@ -32,7 +36,7 @@ end
 
 """
     compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator,
-                 paired, nthreads, show_progress, verbose_memory) -> NamedTuple
+                 paired, fftw_threads, to_device, show_progress, verbose_memory) -> NamedTuple
 
 FRMF pipeline averaged over Nreal independent realizations (or pairs).
 
@@ -81,6 +85,10 @@ Realizations always run serially.  Intra-realization parallelism is provided at 
 - Julia threads: the per-element loops (spectral shaping, top-hat windowing, exceedance count,
   skewness/sigma reductions) automatically use all available Julia threads.  Set
   JULIA_NUM_THREADS before starting Julia; the current thread count is printed at startup.
+- `to_device`: array constructor used to move `delta_hat` and `k_mag` to the compute device
+  before the smoothing loop.  Default `identity` (CPU).  Pass `CuArray` (after `using CUDA`)
+  for NVIDIA, or `ROCArray` (after `using AMDGPU`) for AMD.  Field generation always runs on
+  CPU; only the smoothing loop (top-hat multiply + irfft + reductions) runs on GPU.
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -104,6 +112,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                       generator=generate_field,
                       paired::Bool=false,
                       fftw_threads::Int=1,
+                      to_device=identity,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
 
@@ -126,14 +135,16 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     set_num_threads(fftw_threads)
     mode_str = paired ? "paired" : "unpaired"
     z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
+    gpu_str  = to_device === identity ? "cpu" : "gpu"
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
     sigma_box_arr = [sigma_R_box(R, A, cosmo, k_min_box, k_nyq) for R in R_arr]
 
-    # k_mag is identical for every realization; compute once and share across threads.
-    k_shared, _ = make_k_grid(N, L)
+    # k_mag is identical for every realization; upload to device once and share.
+    k_cpu, _ = make_k_grid(N, L)
+    k_dev    = to_device(k_cpu)
 
     # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
     # sigma_meas and s3 are z-independent: (Nreal, n_R).
@@ -144,11 +155,13 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
     function run_realization(r)
-        dh_plus, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
+        # Generator always runs on CPU; upload to device (identity = no-op on CPU).
+        dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
+        dh = to_device(dh_cpu)
 
-        work_hat   = similar(dh_plus)
-        delta_R    = Array{Float32}(undef, N, N, N)
-        irfft_plan = plan_irfft(work_hat, N; flags=MEASURE)
+        work_hat   = similar(dh)
+        delta_R    = similar(dh, Float32, N, N, N)
+        irfft_plan = _make_irfft_plan(work_hat, N)
 
         if paired
             # Pass 1: smooth plus field over all R; store per-R results in small arrays.
@@ -156,19 +169,20 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
             s3_p = zeros(Float64, n_R)
             σ_p  = zeros(Float64, n_R)
             for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh_plus, k_shared, Float64(R), N, norm, irfft_plan)
+                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                 s3_p[i] = measure_skewness(delta_R)
                 σ_p[i]  = measure_rms(delta_R)
                 for j in 1:n_z
                     f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end
             end
-            dh_plus = nothing  # release before generating minus field
+            dh = nothing  # release device memory before allocating minus field
 
             # Pass 2: smooth minus field; average with pass-1 results.
-            dh_minus, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+            dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+            dh = to_device(dh_cpu2)
             for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh_minus, k_shared, Float64(R), N, norm, irfft_plan)
+                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                 s3_m = measure_skewness(delta_R)
                 for j in 1:n_z
                     f_per[r, i, j] = (f_p[i, j] + exceedance_fraction(delta_R, dc_arr[j])) / 2
@@ -178,7 +192,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
             end
         else
             for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh_plus, k_shared, Float64(R), N, norm, irfft_plan)
+                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                 for j in 1:n_z
                     f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
                 end
