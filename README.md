@@ -1,0 +1,177 @@
+# FRMF — Field Realization of Mass Function
+
+A Julia package for measuring the halo mass function (HMF) directly from realizations of the
+linear density field, with support for primordial non-Gaussianity (PNG), scale-dependent
+f_NL models, GPU acceleration, and paired realizations for variance suppression.
+
+## What it does
+
+The FRMF pipeline:
+1. Generates a Gaussian (or non-Gaussian) density field on an N³ grid via rfft
+2. Top-hat smooths it at a range of radii R(M) corresponding to halo masses
+3. Counts the fraction of cells exceeding the linear collapse threshold δ_c(z)
+4. Differentiates numerically to obtain dn/d ln M
+
+This is the Press–Schechter exceedance approach implemented as a Monte Carlo field
+estimator, enabling direct comparison with analytical predictions and straightforward
+extension to scale-dependent PNG.
+
+## Features
+
+- **Gaussian fields** — rfft pipeline, normalized to match σ₈; Planck 2015 defaults
+- **Constant f_NL** — local PNG via Φ_NG = φ_G + f_NL(φ_G² − ⟨φ_G²⟩) (Phase 3)
+- **Running f_NL models** — Baldi et al. tanh, step function, power law, log-k Gaussian (Phases 4–5)
+- **Analytical HMF ratios** — LoVerde (2008), MVJ/Baldi (2024), Grossi (2007)
+- **Paired realizations** — Angulo & Pontzen (2016) variance suppression (~4×)
+- **Multi-redshift** — single field generation, exceedance counted at multiple z
+- **GPU acceleration** — pass `to_device=CuArray` (CUDA) or `to_device=ROCArray` (AMDGPU)
+
+## Installation
+
+Requires Julia 1.9+.
+
+```bash
+git clone https://github.com/spilipenko/FRMF
+cd FRMF
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+## Quick start
+
+### Gaussian HMF
+
+```julia
+include("src/FRMF.jl")
+using .FRMF
+
+cosmo  = planck2015()
+result = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
+
+result.M      # halo masses [h⁻¹ M⊙]
+result.n      # dn/d ln M  [h³ Mpc⁻³]
+result.n_std  # sample std across realizations (divide by √Nreal for error on mean)
+```
+
+### Non-Gaussian HMF (constant f_NL)
+
+Always compare NG to a matched Gaussian run with the same seeds — sample variance
+cancels almost exactly in the ratio.
+
+```julia
+fNL    = 100.0
+gen_ng = (N, L, A, c; seed=42, anti=false) ->
+             generate_ng_field(N, L, A, c, fNL; seed=seed, anti=anti)
+
+r_g  = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
+r_ng = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true, generator=gen_ng)
+
+ratio = r_ng.n ./ r_g.n          # n_NG / n_G
+```
+
+Compare against analytical predictions:
+
+```julia
+A = normalize_amplitude(cosmo)
+M = result.M
+ratio_lv_vals    = [ratio_lv(m,    0.0, fNL, A, cosmo) for m in M]
+ratio_mvj_vals   = [ratio_mvj(m,   0.0, fNL, A, cosmo) for m in M]
+ratio_grossi_vals = [ratio_grossi(m, 0.0, fNL, A, cosmo) for m in M]
+```
+
+### Running f_NL (Phase 5 models)
+
+```julia
+# Step function rising from 0 to fNL=600 around k ≈ 0.15 h/Mpc (UV default)
+F_step  = make_fnl_step(600.0)
+
+# Power law: f_NL(k) = 10 × (k / 0.04)²
+F_pl    = make_fnl_powerlaw(10.0, 2.0; k_pivot=0.04)
+
+# Log-k Gaussian bump centred at k₀=2, width σ_lnk=0.1
+F_gauss = make_fnl_gaussian(1200.0, 2.0; sigma_lnk=0.1)
+
+gen = (N, L, A, c; seed=42, anti=false) ->
+          generate_fk_field(N, L, A, c, F_step; seed=seed, anti=anti)
+
+result = compute_frmf(256, 64.0, 0.25, cosmo; Nreal=4, paired=true, generator=gen)
+```
+
+The analytical ratio functions (`ratio_lv_running`, `ratio_mvj_running`,
+`ratio_grossi_running`) accept any F(k) callable for comparison.
+
+### GPU acceleration
+
+```julia
+using CUDA                    # or: using AMDGPU (then to_device=ROCArray)
+
+result = compute_frmf(512, 100.0, 0.0, cosmo;
+                      Nreal=4, paired=true, to_device=CuArray)
+```
+
+Field generation always runs on CPU. The smoothing loop — top-hat window multiply,
+irfft, and scalar reductions — runs on GPU. CUDA/AMDGPU are not FRMF dependencies;
+load whichever package you need before calling `compute_frmf`.
+
+**Approximate VRAM requirements:**
+
+| N    | VRAM   |
+|------|--------|
+| 256  | ~230 MB |
+| 512  | ~1.85 GB |
+| 1024 | ~15 GB |
+
+### Multi-redshift
+
+```julia
+result = compute_frmf(256, 200.0, [0.0, 1.0, 3.0], cosmo; Nreal=4, paired=true)
+
+result.n       # (n_R × n_z) matrix
+result.n_std   # (n_R × n_z) matrix
+result.z       # [0.0, 1.0, 3.0]
+```
+
+## Running scripts
+
+Non-interactive runners for remote/HPC use (ASCII output, no progress bars):
+
+```bash
+# Multi-redshift FRMF run; saves results/multiz.jls
+julia --project=. scripts/run_multiz.jl [output.jls]
+
+# Timing benchmark, N = 256 … 2048
+JULIA_NUM_THREADS=4 FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
+
+# Per-step pipeline benchmark for a single realization
+FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark_pipeline.jl
+```
+
+## Tests
+
+```bash
+julia --project=. test/runtests.jl
+```
+
+## Module structure
+
+| Module | Key exports |
+|--------|-------------|
+| `Cosmology` | `CosmologyParams`, `planck2015`, `rho_bar_m`, `hubble_E` |
+| `PowerSpectrum` | `sigma_R`, `normalize_amplitude`, `power_spectrum`, `poisson_kernel` |
+| `GrowthFactor` | `growth_factor`, `delta_c` |
+| `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` |
+| `GridField` | `generate_field`, `generate_ng_field`, `generate_fk_field`, `smooth_field_into!`, `exceedance_fraction`, `measure_skewness`, `measure_rms` |
+| `MassFunction` | `compute_frmf` |
+| `NonGaussian` | `ratio_lv/mvj/grossi`, `make_fnl_tanh/step/powerlaw/gaussian`, `skewness_integrals_running`, `ratio_*_running` |
+
+The full physics and mathematics specification is in `FRMF_project.md`.
+
+## References
+
+- Press & Schechter (1974)
+- Bardeen, Bond, Kaiser & Szalay (1986) — BBKS transfer function
+- Heath (1977) — linear growth factor integral
+- LoVerde et al. (2008) — Edgeworth HMF ratio
+- Matarrese, Verde & Jimenez (2000) — MVJ saddle-point formula
+- Grossi et al. (2007) — all-orders PNG HMF integral
+- Angulo & Pontzen (2016) — paired realizations for variance suppression
+- Baldi et al. (2024, JCAP) — tanh running f_NL model and MVJ Eq. (4.1)
