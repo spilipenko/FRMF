@@ -7,7 +7,7 @@ using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, generate_fk_field, measure_skewness, measure_rms
+       generate_ng_field, generate_fk_field, measure_skewness, measure_rms, shore_update!
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -327,6 +327,23 @@ end
 function exceedance_fraction(delta_R::AbstractArray, threshold::Float64)
     thr = Float32(threshold)
     return Float64(mapreduce(x -> x > thr, +, delta_R)) / length(delta_R)
+end
+
+"""
+    shore_update!(shore, delta_R, threshold) -> Int
+
+For each cell i: if delta_R[i] > threshold and shore[i] is false, set shore[i] = true.
+Returns the number of newly claimed cells (first upcrossings at this radius).
+Called in the Method B (shoreline) loop in compute_frmf, processing R from large to small.
+"""
+function shore_update!(shore::Array{Bool,3}, delta_R::Array{Float32,3}, threshold::Float32)
+    count = 0
+    @inbounds for i in eachindex(delta_R)
+        newly = (!shore[i]) & (delta_R[i] > threshold)
+        shore[i] = shore[i] | newly
+        count += newly
+    end
+    return count
 end
 
 """

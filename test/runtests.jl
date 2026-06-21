@@ -358,9 +358,52 @@ end
     @test all(res2.n_std    .>= 0)
     @test all(res2.NgtM_std .>= 0)
 
-    # NgtM = 2*rho_m/M * f (direct formula, not integral of n)
+    # Shoreline (default): NgtM = rho_m/M * f (no factor of 2)
     rho_m = rho_bar_m(cosmo)
-    @test res_sc0.NgtM ≈ 2rho_m ./ res_sc0.M .* res_sc0.f rtol=1e-10
+    @test res_sc0.NgtM ≈ rho_m ./ res_sc0.M .* res_sc0.f rtol=1e-10
+    # Method A: NgtM = 2*rho_m/M * f
+    res_sc0a = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
+    @test res_sc0a.NgtM ≈ 2rho_m ./ res_sc0a.M .* res_sc0a.f rtol=1e-10
+end
+
+@testset "shoreline Method B" begin
+    N, L = 32, 30.0
+
+    # Basic run: shoreline=true (default)
+    rs = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    @test all(rs.f .>= 0.0)
+    @test all(rs.f .<= 1.0)
+    # F_shore decreases with M (more cells claimed at smaller R/lower M)
+    @test all(diff(rs.f) .<= 0.0)
+    # n >= 0 everywhere
+    @test all(rs.n .>= 0.0)
+    # NgtM = rho_m/M * f (no factor of 2)
+    rho_m = rho_bar_m(cosmo)
+    @test rs.NgtM ≈ rho_m ./ rs.M .* rs.f rtol=1e-10
+
+    # Method A and Method B give different results (different physics)
+    ra = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
+    @test rs.f != ra.f
+    @test rs.n != ra.n
+
+    # Paired shoreline: shapes correct, f in [0,1], n >= 0
+    rsp = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
+    @test all(rsp.f .>= 0.0)
+    @test all(rsp.f .<= 1.0)
+    @test all(rsp.n .>= 0.0)
+    @test all(rsp.n_std .>= 0.0)
+
+    # Multi-z: column consistency
+    z_vec = [0.0, 1.0]
+    rsv = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
+    rs1 = compute_frmf(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
+    @test rsv.f[:, 2] ≈ rs1.f
+    @test rsv.n[:, 2] ≈ rs1.n
+
+    # Higher z → threshold rises → fewer cells claimed → smaller F_shore at fixed R
+    rs_z0 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rs_z1 = compute_frmf(N, L, 1.0, cosmo; n_R=8, seed=1, Nreal=1)
+    @test all(rs_z0.f .>= rs_z1.f)
 end
 
 @testset "Phase 4: make_fnl_tanh" begin

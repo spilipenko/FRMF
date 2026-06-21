@@ -6,7 +6,7 @@ using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c
-using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness, measure_rms
+using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness, measure_rms, shore_update!
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -89,6 +89,10 @@ Realizations always run serially.  Intra-realization parallelism is provided at 
   before the smoothing loop.  Default `identity` (CPU).  Pass `CuArray` (after `using CUDA`)
   for NVIDIA, or `ROCArray` (after `using AMDGPU`) for AMD.  Field generation always runs on
   CPU; only the smoothing loop (top-hat multiply + irfft + reductions) runs on GPU.
+- `shoreline`: exceedance method.  `true` (default): Method B — first-upcrossing shoreline
+  (BCEK excursion-set); processes R from large to small; each cell claimed at most once;
+  `n` and `N(>M)` have no PS factor of 2.  `false`: Method A — simple exceedance fraction ×2
+  (Press-Schechter prescription; exact for Gaussian ICs, approximate for PNG).
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -113,6 +117,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                       paired::Bool=false,
                       fftw_threads::Int=1,
                       to_device=identity,
+                      shoreline::Bool=true,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
 
@@ -136,7 +141,8 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     mode_str = paired ? "paired" : "unpaired"
     z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
     gpu_str  = to_device === identity ? "cpu" : "gpu"
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
+    meth_str = shoreline ? "shoreline" : "exceedance"
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, method=$meth_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
@@ -163,41 +169,84 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         delta_R    = similar(dh, Float32, N, N, N)
         irfft_plan = _make_irfft_plan(work_hat, N)
 
-        if paired
-            # Pass 1: smooth plus field over all R; store per-R results in small arrays.
-            f_p  = zeros(Float64, n_R, n_z)
-            s3_p = zeros(Float64, n_R)
-            σ_p  = zeros(Float64, n_R)
-            for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
-                s3_p[i] = measure_skewness(delta_R)
-                σ_p[i]  = measure_rms(delta_R)
-                for j in 1:n_z
-                    f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
+        if shoreline
+            # Method B: first-upcrossing shoreline. Process R from largest to smallest;
+            # each cell is claimed at most once (at the first R where it crosses δ_c).
+            # Shore arrays are Array{Bool,3} per z so shore_update! can use @inbounds.
+            # GPU path: irfft runs on GPU; delta_R downloaded once per R for shore_update!.
+            function _shore_loop(field)
+                shores = [zeros(Bool, N, N, N) for _ in 1:n_z]
+                fout   = zeros(Float64, n_R, n_z)
+                σ_out  = zeros(Float64, n_R)
+                s3_out = zeros(Float64, n_R)
+                cumul  = zeros(Int, n_z)
+                ntot   = N^3
+                for i in n_R:-1:1
+                    smooth_field_into!(delta_R, work_hat, field, k_dev, R_arr[i], N, norm, irfft_plan)
+                    σ_out[i]  = measure_rms(delta_R)
+                    s3_out[i] = measure_skewness(delta_R)
+                    dR_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
+                    for j in 1:n_z
+                        cumul[j]   += shore_update!(shores[j], dR_cpu, Float32(dc_arr[j]))
+                        fout[i, j]  = cumul[j] / ntot
+                    end
                 end
+                return fout, σ_out, s3_out
             end
-            dh = nothing  # release device memory before allocating minus field
 
-            # Pass 2: smooth minus field; average with pass-1 results.
-            dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
-            dh = to_device(dh_cpu2)
-            for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
-                s3_m = measure_skewness(delta_R)
-                for j in 1:n_z
-                    f_per[r, i, j] = (f_p[i, j] + exceedance_fraction(delta_R, dc_arr[j])) / 2
+            if paired
+                f_p, σ_p, s3_p = _shore_loop(dh)
+                dh = nothing
+                dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+                dh = to_device(dh_cpu2)
+                f_m, _, s3_m = _shore_loop(dh)
+                for i in 1:n_R, j in 1:n_z
+                    f_per[r, i, j] = (f_p[i, j] + f_m[i, j]) / 2
                 end
-                sigma_meas_per[r, i] = σ_p[i]       # σ is even under δ → −δ
-                s3_per[r, i]         = (s3_p[i] + s3_m) / 2
+                sigma_meas_per[r, :] = σ_p        # σ is even under δ → −δ
+                s3_per[r, :]         = (s3_p .+ s3_m) ./ 2
+            else
+                f_out, σ_out, s3_out = _shore_loop(dh)
+                f_per[r, :, :]       .= f_out
+                sigma_meas_per[r, :] .= σ_out
+                s3_per[r, :]         .= s3_out
             end
+
         else
-            for (i, R) in enumerate(R_arr)
-                smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
-                for j in 1:n_z
-                    f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
+            # Method A: simple exceedance fraction (ps_factor=2 applied at output stage).
+            if paired
+                f_p  = zeros(Float64, n_R, n_z)
+                s3_p = zeros(Float64, n_R)
+                σ_p  = zeros(Float64, n_R)
+                for (i, R) in enumerate(R_arr)
+                    smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
+                    s3_p[i] = measure_skewness(delta_R)
+                    σ_p[i]  = measure_rms(delta_R)
+                    for j in 1:n_z
+                        f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
+                    end
                 end
-                sigma_meas_per[r, i] = measure_rms(delta_R)
-                s3_per[r, i]         = measure_skewness(delta_R)
+                dh = nothing
+                dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+                dh = to_device(dh_cpu2)
+                for (i, R) in enumerate(R_arr)
+                    smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
+                    s3_m = measure_skewness(delta_R)
+                    for j in 1:n_z
+                        f_per[r, i, j] = (f_p[i, j] + exceedance_fraction(delta_R, dc_arr[j])) / 2
+                    end
+                    sigma_meas_per[r, i] = σ_p[i]       # σ is even under δ → −δ
+                    s3_per[r, i]         = (s3_p[i] + s3_m) / 2
+                end
+            else
+                for (i, R) in enumerate(R_arr)
+                    smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
+                    for j in 1:n_z
+                        f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
+                    end
+                    sigma_meas_per[r, i] = measure_rms(delta_R)
+                    s3_per[r, i]         = measure_skewness(delta_R)
+                end
             end
         end
 
@@ -216,26 +265,29 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         vec(std(s3_per; dims=1, corrected=true)) :
         zeros(Float64, n_R)
 
-    # n(M,z) = -2 ρ̄_m/M × ∂f/∂ln M via central differences. n_per: (Nreal, n_R, n_z).
-    lnM   = log.(M_arr)
-    rho_m = rho_bar_m(cosmo)
+    # n(M,z) = -ps_factor * ρ̄_m/M × ∂f/∂ln M via central differences. n_per: (Nreal, n_R, n_z).
+    # ps_factor=1 for shoreline (Method B: no cloud-in-cloud correction needed);
+    # ps_factor=2 for exceedance (Method A: PS factor of 2).
+    lnM       = log.(M_arr)
+    rho_m     = rho_bar_m(cosmo)
+    ps_factor = shoreline ? 1.0 : 2.0
     n_per = zeros(Float64, Nreal, n_R, n_z)
     for r in 1:Nreal, j in 1:n_z
         for i in 2:n_R-1
             df_dlnM        = (f_per[r, i+1, j] - f_per[r, i-1, j]) / (lnM[i+1] - lnM[i-1])
-            n_per[r, i, j] = -2rho_m / M_arr[i] * df_dlnM
+            n_per[r, i, j] = -ps_factor * rho_m / M_arr[i] * df_dlnM
         end
-        n_per[r, 1,   j] = -2rho_m / M_arr[1]   * (f_per[r, 2,   j] - f_per[r, 1,   j]) / (lnM[2]   - lnM[1])
-        n_per[r, n_R, j] = -2rho_m / M_arr[n_R] * (f_per[r, n_R, j] - f_per[r, n_R-1, j]) / (lnM[n_R] - lnM[n_R-1])
+        n_per[r, 1,   j] = -ps_factor * rho_m / M_arr[1]   * (f_per[r, 2,   j] - f_per[r, 1,   j]) / (lnM[2]   - lnM[1])
+        n_per[r, n_R, j] = -ps_factor * rho_m / M_arr[n_R] * (f_per[r, n_R, j] - f_per[r, n_R-1, j]) / (lnM[n_R] - lnM[n_R-1])
     end
     n_arr     = dropdims(mean(n_per, dims=1), dims=1)   # (n_R, n_z)
     n_std_arr = Nreal > 1 ?
         dropdims(std(n_per; dims=1, corrected=true), dims=1) :
         zeros(Float64, n_R, n_z)
 
-    # N(>M, z) = 2 rho_m / M * f(>M, z)  [PS mass-fraction relation, direct from exceedance]
+    # N(>M, z) = ps_factor * rho_m / M * f(>M, z)
     # NgtM_per: (Nreal, n_R, n_z)
-    NgtM_per = [2rho_m / M_arr[i] * f_per[r, i, j]
+    NgtM_per = [ps_factor * rho_m / M_arr[i] * f_per[r, i, j]
                 for r in 1:Nreal, i in 1:n_R, j in 1:n_z]
     NgtM_arr     = dropdims(mean(NgtM_per, dims=1), dims=1)
     NgtM_std_arr = Nreal > 1 ?
