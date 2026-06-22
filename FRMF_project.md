@@ -198,11 +198,44 @@ Both $\sqrt{P(k)}$ and $W(kR)$ are radial functions of $k = |\mathbf{k}|$; they 
 
 ### 5.5 Exceedance Fraction
 
-For each $R$, the exceedance fraction at redshift $z$:
+Two methods are available. They are equivalent for Gaussian ICs but diverge for non-Gaussian ICs and have different theoretical foundations.
+
+#### Method A: Simple exceedance (original PS prescription)
+
+For each $R$, count the fraction of cells above threshold:
 $$\hat f(R, z) = \frac{1}{N^3} \sum_{\mathbf{x}} \mathbf{1}[\delta_R(\mathbf{x}) > \delta_c(z)]$$
 
-Repeat over $N_\mathrm{real}$ independent realizations (different white noise seeds), average, and multiply by 2:
-$$f(R, z) = 2\left\langle \hat f(R, z) \right\rangle_{N_\mathrm{real}}$$
+Average over $N_\mathrm{real}$ realizations and multiply by 2:
+$$f_A(R, z) = 2\left\langle \hat f(R, z) \right\rangle_{N_\mathrm{real}}$$
+
+**Why it agrees with PS for Gaussian ICs:** For a Gaussian field, $P(\delta_R > \delta_c) = \mathrm{erfc}(\nu/\sqrt{2})/2$ exactly, regardless of filter type. Therefore $f_A = \mathrm{erfc}(\nu/\sqrt{2})$, and differentiating recovers the PS formula identically. The factor of 2 is not an approximation here — it is algebraically absorbed into the erfc to reproduce PS. Phase 1 should agree with PS to within statistical noise plus grid discretization, independent of filter type.
+
+**Limitation:** Method A double-counts mass elements inside larger halos (cloud-in-cloud problem). For non-Gaussian ICs ($f_\mathrm{NL} \neq 0$), the one-point exceedance fraction is no longer simply related to the mass fraction in halos. The ratio $R_A = f_{A,\mathrm{NG}}/f_{A,G}$ is the ratio of exceedance fractions, not of first-upcrossing fractions; these agree only to leading order in $f_\mathrm{NL}$ (see discussion in §10 and §12.2).
+
+#### Method B: Shoreline (first-upcrossing, preferred)
+
+This method directly implements the BCEK excursion set algorithm (Bond, Cole, Efstathiou & Kaiser 1991) on the actual density field. It resolves the cloud-in-cloud problem without any factor-of-2 assumption and is correct for both Gaussian and non-Gaussian ICs.
+
+**Algorithm:**
+
+1. Initialize a boolean array $\mathrm{Shore}[\mathbf{x}] = \mathrm{False}$ for all $N^3$ cells.
+2. Choose a decreasing sequence of smoothing radii $R_1 > R_2 > \cdots > R_{N_R}$ (log-spaced).
+3. For each $R_i$ in decreasing order:
+   a. Compute the smoothed field $\delta_{R_i}(\mathbf{x})$ (§5.4).
+   b. For each cell $\mathbf{x}$ where $\delta_{R_i}(\mathbf{x}) > \delta_c(z)$ and $\mathrm{Shore}[\mathbf{x}] = \mathrm{False}$: set $\mathrm{Shore}[\mathbf{x}] = \mathrm{True}$ and record $R^*(\mathbf{x}) = R_i$ (the first-upcrossing scale).
+4. The cumulative shoreline fraction after processing radius $R_i$:
+   $$F_\mathrm{shore}(>M_i, z) = \frac{1}{N^3}\sum_{\mathbf{x}} \mathrm{Shore}[\mathbf{x}]$$
+
+The corresponding halo mass is $M_i = (4/3)\pi\bar\rho_m R_i^3$.
+
+**Properties:**
+- No factor of 2 anywhere. Normalization: $F_\mathrm{shore}(>M, z) \to 1$ as $R \to 0$ (all mass assigned to some halo scale), and $F_\mathrm{shore} \to 0$ as $R \to \infty$.
+- Cloud-in-cloud resolved: a cell already marked at large $R^*$ is never re-marked at smaller $R$.
+- Works for non-Gaussian ICs: no assumption about the distribution of trajectories.
+- For Gaussian ICs with top-hat filter, Method B reproduces the BCEK Monte Carlo result, which **differs from PS by ~20% near the mass function peak and up to a factor of ~2 at the high-mass exponential tail** (BCEK §4, their Fig. 5 and 9). This discrepancy is physical — it reflects the difference between the exact first-upcrossing MF and the PS prescription — not a bug in the implementation.
+- For the ratio $R = n_\mathrm{NG}/n_G$, both methods converge to leading order in $f_\mathrm{NL}$. Method B is more accurate at large $|f_\mathrm{NL}|$.
+
+**Implementation note:** The smoothing loop must proceed from large $R$ to small $R$ (decreasing). Use enough steps ($N_R \gtrsim 50$ log-spaced per decade) so that $\Delta\sigma^2(R)/\sigma^2(R) \ll 1$ between successive steps, ensuring first-upcrossing assignments are not displaced by one radius bin.
 
 The corresponding halo mass is $M = (4/3)\pi\bar\rho_m R^3$.
 
@@ -631,9 +664,17 @@ Bispectra with non-trivial triangle-shape dependence (equilateral, orthogonal) c
 
 ### 12.1 Phase 1 vs Press-Schechter
 
-At $z = 0$, compare $n_\mathrm{FRMF}(M)$ vs $n_\mathrm{PS}(M)$ over the accessible mass range. Expected: agreement to $\lesssim 1\%$ over $M_\mathrm{min} \lesssim M \lesssim M_\mathrm{max}$ once $N_\mathrm{real}$ is large enough.
+At $z = 0$, compare $n_\mathrm{FRMF}(M)$ vs $n_\mathrm{PS}(M)$ over the accessible mass range.
 
-Convergence plots: $n_\mathrm{FRMF}/n_\mathrm{PS}$ vs $M$ for several $(N, L)$ combinations and $N_\mathrm{real} = 1, 10, 100, 1000$.
+**Method A (simple exceedance):** $f_A = 2\langle\hat f\rangle$ is algebraically equivalent to $\mathrm{erfc}(\nu/\sqrt{2})$ for any Gaussian field and any filter (see §5.5). Differentiating recovers PS exactly. Expected agreement: $\lesssim 1\%$ over $M_\mathrm{min} \lesssim M \lesssim M_\mathrm{max}$, limited only by statistical noise and grid discretization, not by physics.
+
+**Method B (shoreline):** The first-upcrossing MF with a top-hat filter is not PS. Per BCEK Monte Carlo (their Fig. 5 and 9), the top-hat result deviates from PS by **~20% near the mass-function peak** and can differ by a factor of ~2 at the high-mass exponential tail. This is not an error — it is the physically correct excursion-set result for top-hat filtering. Expected: $n_\mathrm{shore}/n_\mathrm{PS}$ departs systematically from 1, with the direction and magnitude matching BCEK's published Monte Carlo.
+
+The Phase 1 validation should therefore:
+1. Verify Method A agrees with PS to $\lesssim 1\%$ (confirms field generation, smoothing, and counting are correct).
+2. Run Method B and document $n_\mathrm{shore}/n_\mathrm{PS}$ as the baseline filter-correction curve; use this to interpret Phase 3–5 shoreline results.
+
+Convergence plots: $n_\mathrm{FRMF}/n_\mathrm{PS}$ vs $M$ for both methods, for several $(N, L)$ combinations and $N_\mathrm{real} = 1, 10, 100, 1000$.
 
 ### 12.2 Phase 3 vs Analytical HMF Ratios
 
@@ -664,7 +705,7 @@ This should match the analytical integrals $6f_\mathrm{NL} I(R)/\sigma_R^4$ (Pha
 
 | Phase | Input | Key operation | Output |
 |-------|-------|---------------|--------|
-| 1 | $(N, L, N_\mathrm{real}, z)$ | $\hat\delta = \sqrt{P}\hat\eta$, count $\delta_R > \delta_c$ | $n(M, z)$ vs PS |
+| 1 | $(N, L, N_\mathrm{real}, z)$ | Method A: $2\langle\mathbf{1}[\delta_R>\delta_c]\rangle$ (≡ PS for Gaussian); Method B: shoreline first-upcrossing (BCEK top-hat, ~20% off PS) | $n(M, z)$ vs PS |
 | 2 | Grid survey | Vary $(N, L, N_\mathrm{real})$ | Convergence maps |
 | 3 | + $f_\mathrm{NL}$ | $\Phi_\mathrm{NG} = \phi_G + f_\mathrm{NL}(\phi_G^2 - \langle\phi_G^2\rangle)$ | $R(M,z)$ vs LV/MVJ/Grossi |
 | 4 | + $F(k) = $ tanh model | $\hat\phi_\mathrm{corr} = F(k)\widehat{\phi_G^2}$, IFFT, add to $\phi_G$ | $R(M,z)$ vs Baldi |

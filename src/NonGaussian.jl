@@ -180,7 +180,7 @@ function make_fnl_step(fNL::Float64;
                         alpha::Float64=1.0, sigma::Float64=0.1,
                         k_min::Float64=0.15, direction::Int=1)
     direction in (1, -1) || error("direction must be +1 or -1")
-    return k -> fNL / (1.0 + alpha) * (1.0 + tanh(direction * alpha * (k - k_min) / sigma))
+    return k -> fNL / (1.0 + alpha) * (alpha + tanh(direction * (k - k_min) / sigma))
 end
 
 """
