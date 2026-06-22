@@ -2,11 +2,13 @@ module MassFunction
 
 using FFTW: plan_irfft, set_num_threads, MEASURE
 using ProgressMeter: Progress, next!
+using Random: MersenneTwister, randn!
 using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
-using ..GrowthFactor: delta_c
-using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction, measure_skewness, measure_rms, shore_update!
+using ..GrowthFactor: delta_c, growth_factor
+using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction,
+                   measure_skewness, measure_rms, shore_update!, shore_update_barrier!, st_barrier
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -93,6 +95,11 @@ Realizations always run serially.  Intra-realization parallelism is provided at 
   (BCEK excursion-set); processes R from large to small; each cell claimed at most once;
   `n` and `N(>M)` have no PS factor of 2.  `false`: Method A — simple exceedance fraction ×2
   (Press-Schechter prescription; exact for Gaussian ICs, approximate for PNG).
+- `barrier`: collapse threshold model, only used when `shoreline=true` (silently ignored for
+  Method A).  `:constant` (default): fixed δ_c(z).  `:ST`: Sheth-Tormen moving barrier
+  B_ST(σ_R²)/D(z) — spatially uniform, scale-dependent (Method D-ST).
+  `(:diffusing, D_B)`: per-cell random-walk barrier with diffusion coefficient D_B (default
+  0.41, the Sheth-Tormen calibration) — Method D-diff; adds ~N³ randn per R step on CPU.
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -118,6 +125,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                       fftw_threads::Int=1,
                       to_device=identity,
                       shoreline::Bool=true,
+                      barrier=:constant,
                       show_progress::Bool=false,
                       verbose_memory::Bool=false)
 
@@ -141,7 +149,11 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     mode_str = paired ? "paired" : "unpaired"
     z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
     gpu_str  = to_device === identity ? "cpu" : "gpu"
-    meth_str = shoreline ? "shoreline" : "exceedance"
+    barrier_str = !shoreline ? "" :
+                  barrier === :constant   ? "/constant" :
+                  barrier === :ST         ? "/ST" :
+                  barrier isa Tuple       ? "/diffusing(D_B=$(barrier[2]))" : "/unknown"
+    meth_str = (shoreline ? "shoreline" : "exceedance") * barrier_str
     println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, method=$meth_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
@@ -170,10 +182,20 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         irfft_plan = _make_irfft_plan(work_hat, N)
 
         if shoreline
-            # Method B: first-upcrossing shoreline. Process R from largest to smallest;
-            # each cell is claimed at most once (at the first R where it crosses δ_c).
-            # Shore arrays are Array{Bool,3} per z so shore_update! can use @inbounds.
-            # GPU path: irfft runs on GPU; delta_R downloaded once per R for shore_update!.
+            # Methods B / D-ST / D-diff: first-upcrossing shoreline, large R to small R.
+            # Barrier variants (only differ in how `threshold` is determined per step):
+            #   :constant  — fixed dc_arr[j] (Method B)
+            #   :ST        — Sheth-Tormen scalar B_ST(σ_R²)/D(z) (Method D-ST)
+            #   (:diffusing, D_B) — per-cell random-walk barrier (Method D-diff)
+            # GPU: irfft on GPU; delta_R downloaded to CPU once per R for shore step.
+            # D-diff barrier always on CPU; barrier_rng seeded from r so paired fields
+            # sharing the same r also share the same barrier trajectory.
+            use_diffusing = barrier isa Tuple && barrier[1] === :diffusing
+            D_B = use_diffusing ? Float64(barrier[2]) : 0.0
+            barrier_rng   = use_diffusing ? MersenneTwister(seed + r - 1 + 100_000) : nothing
+            barrier_arr   = use_diffusing ? fill(Float32(1.686), N, N, N) : nothing
+            noise_buf     = use_diffusing ? Array{Float32}(undef, N, N, N) : nothing
+
             function _shore_loop(field)
                 shores = [zeros(Bool, N, N, N) for _ in 1:n_z]
                 fout   = zeros(Float64, n_R, n_z)
@@ -181,14 +203,39 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 s3_out = zeros(Float64, n_R)
                 cumul  = zeros(Int, n_z)
                 ntot   = N^3
+                # Reset diffusing barrier to delta_c at start of each field pass.
+                use_diffusing && fill!(barrier_arr, Float32(1.686))
                 for i in n_R:-1:1
                     smooth_field_into!(delta_R, work_hat, field, k_dev, R_arr[i], N, norm, irfft_plan)
                     σ_out[i]  = measure_rms(delta_R)
                     s3_out[i] = measure_skewness(delta_R)
                     dR_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
-                    for j in 1:n_z
-                        cumul[j]   += shore_update!(shores[j], dR_cpu, Float32(dc_arr[j]))
-                        fout[i, j]  = cumul[j] / ntot
+                    if use_diffusing
+                        # Advance barrier: B[x] += sqrt(2 D_B Δs) * N(0,1) per cell.
+                        # Δs > 0 because R decreases → σ increases as i decreases.
+                        Δs = i > 1 ? sigma_arr[i-1]^2 - sigma_arr[i]^2 : 0.0
+                        if Δs > 0.0
+                            randn!(barrier_rng, noise_buf)
+                            coeff = Float32(sqrt(2.0 * D_B * Δs))
+                            @inbounds for k in eachindex(barrier_arr)
+                                barrier_arr[k] += coeff * noise_buf[k]
+                            end
+                        end
+                        for j in 1:n_z
+                            # Apply redshift scaling: B_z = B / D(z).
+                            Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
+                            barrier_z = barrier_arr .* Dz_inv
+                            cumul[j]  += shore_update_barrier!(shores[j], dR_cpu, barrier_z)
+                            fout[i, j] = cumul[j] / ntot
+                        end
+                    else
+                        for j in 1:n_z
+                            thr = barrier === :ST ?
+                                Float32(st_barrier(sigma_arr[i]^2) / growth_factor(z_arr[j], cosmo)) :
+                                Float32(dc_arr[j])
+                            cumul[j]   += shore_update!(shores[j], dR_cpu, thr)
+                            fout[i, j]  = cumul[j] / ntot
+                        end
                     end
                 end
                 return fout, σ_out, s3_out

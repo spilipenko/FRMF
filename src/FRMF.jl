@@ -22,7 +22,8 @@ export transfer_function, tophat_window, power_spectrum, sigma_R,
 export growth_factor, delta_c
 export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, generate_fk_field, measure_skewness, measure_rms, shore_update!
+       generate_ng_field, generate_fk_field, measure_skewness, measure_rms,
+       shore_update!, shore_update_barrier!, st_barrier
 export mass_from_R, R_from_mass, compute_frmf
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,

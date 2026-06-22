@@ -7,7 +7,8 @@ using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
 export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, generate_fk_field, measure_skewness, measure_rms, shore_update!
+       generate_ng_field, generate_fk_field, measure_skewness, measure_rms,
+       shore_update!, shore_update_barrier!, st_barrier
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -327,6 +328,35 @@ end
 function exceedance_fraction(delta_R::AbstractArray, threshold::Float64)
     thr = Float32(threshold)
     return Float64(mapreduce(x -> x > thr, +, delta_R)) / length(delta_R)
+end
+
+"""
+    st_barrier(s) -> Float64
+
+Sheth-Tormen moving barrier height at variance s = σ_R².
+B_ST(s) = Δ_c √a [1 + b (s / (a Δ_c²))^c], with a=0.707, b=0.485, c=0.615.
+"""
+function st_barrier(s::Float64)
+    Δc = 1.686
+    a, b, c = 0.707, 0.485, 0.615
+    return Δc * sqrt(a) * (1.0 + b * (s / (a * Δc^2))^c)
+end
+
+"""
+    shore_update_barrier!(shore, delta_R, barrier) -> Int
+
+Like shore_update! but with a per-cell barrier array instead of a scalar threshold.
+Returns the number of newly claimed cells.
+"""
+function shore_update_barrier!(shore::Array{Bool,3}, delta_R::Array{Float32,3},
+                                barrier::Array{Float32,3})
+    count = 0
+    @inbounds for i in eachindex(delta_R)
+        newly = (!shore[i]) & (delta_R[i] > barrier[i])
+        shore[i] = shore[i] | newly
+        count += newly
+    end
+    return count
 end
 
 """

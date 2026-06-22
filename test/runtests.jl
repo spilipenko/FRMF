@@ -406,6 +406,56 @@ end
     @test all(rs_z0.f .>= rs_z1.f)
 end
 
+@testset "st_barrier" begin
+    # ST barrier: B_ST(s) = Δ_c√a(1 + b(s/aΔ_c²)^c), a=0.707, b=0.485, c=0.615
+    # At s→0 (large halos): B_ST → Δ_c√a ≈ 1.418 < 1.686  (easier to collapse)
+    # At s→∞ (small halos): B_ST grows above 1.686          (harder to collapse)
+    @test st_barrier(0.0) ≈ 1.686 * sqrt(0.707) rtol=1e-6
+    @test st_barrier(0.0) < 1.686
+    # Monotonically increasing in s
+    @test st_barrier(0.1) < st_barrier(0.5) < st_barrier(2.0) < st_barrier(10.0)
+    # Crossover: B_ST(s) = 1.686 somewhere around s ≈ 0.4
+    @test st_barrier(0.1) < 1.686
+    @test st_barrier(5.0) > 1.686
+end
+
+@testset "barrier=:ST" begin
+    N, L = 32, 30.0
+    rst = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:ST)
+    # n >= 0 and shapes correct
+    @test all(rst.n .>= 0.0)
+    @test all(rst.f .>= 0.0)
+    @test all(rst.f .<= 1.0)
+    @test length(rst.n) == 8
+    # ST gives different result from constant barrier (different physics)
+    rs = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    @test rst.f != rs.f
+    # barrier=:ST ignored when shoreline=false (results identical to plain Method A)
+    ra  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
+    rat = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false, barrier=:ST)
+    @test ra.f == rat.f
+end
+
+@testset "barrier=:diffusing" begin
+    N, L = 32, 30.0
+    rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rsd = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
+    # Diffusing barrier gives different results from constant barrier
+    @test rs.f != rsd.f
+    # f in [0,1], n >= 0, shapes correct
+    @test all(rsd.f .>= 0.0)
+    @test all(rsd.f .<= 1.0)
+    @test all(rsd.n .>= 0.0)
+    # Deterministic: same seed gives same result
+    rsd2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
+    @test rsd.f == rsd2.f
+    # Paired mode works
+    rsdp = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                        barrier=(:diffusing, 0.41))
+    @test all(rsdp.f .>= 0.0)
+    @test all(rsdp.n .>= 0.0)
+end
+
 @testset "Phase 4: make_fnl_tanh" begin
     A = normalize_amplitude(cosmo)
 
