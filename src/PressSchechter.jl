@@ -5,7 +5,7 @@ using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: sigma_R, sigma_R_deriv_lnM, sigma_R_box
 using ..GrowthFactor: delta_c
 
-export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box
+export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box, smt_hmf
 
 """
     ps_hmf(M, z, A, cosmo) -> Float64
@@ -78,6 +78,29 @@ function ps_exceedance_box(M::Float64, z::Float64, A::Float64, cosmo::CosmologyP
     dc = delta_c(z, cosmo)
     nu = dc / sigma_M
     return 0.5 * erfc(nu / sqrt(2))
+end
+
+"""
+    smt_hmf(M, z, A, cosmo; q=0.707, p=0.3, A_smt=0.3222) -> Float64
+
+Sheth-Mo-Tormen (2001) halo mass function dn/d ln M [h³ Mpc⁻³].
+Accounts for ellipsoidal collapse; agrees with N-body simulations at ~10–20% level.
+
+  n(M,z) = √(2/π) · A_smt · (ρ̄_m/M) · |d ln σ_M/d ln M| · ν · [1 + (qν²)^{-p}] · exp(-qν²/2)
+
+where ν = δ_c(z)/σ_M. Reduces to Press-Schechter when q=1, p=0, A_smt=0.5.
+The normalization constant A_smt≈0.3222 ensures ∫f dν = 1.
+"""
+function smt_hmf(M::Float64, z::Float64, A::Float64, cosmo::CosmologyParams;
+                  q::Float64=0.707, p::Float64=0.3, A_smt::Float64=0.3222)
+    rho_m = rho_bar_m(cosmo)
+    R = (3M / (4π * rho_m))^(1/3)
+    sigma_M = sigma_R(R, A, cosmo)
+    dc = delta_c(z, cosmo)
+    nu = dc / sigma_M
+    dlnsig_dlnM = sigma_R_deriv_lnM(R, A, cosmo)
+    return sqrt(2/π) * A_smt * (rho_m / M) * abs(dlnsig_dlnM) *
+           nu * (1.0 + (q * nu^2)^(-p)) * exp(-q * nu^2 / 2)
 end
 
 end # module

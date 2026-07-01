@@ -1,14 +1,17 @@
 module MassFunction
 
 using FFTW: plan_irfft, set_num_threads, MEASURE
+using LinearAlgebra: mul!
 using ProgressMeter: Progress, next!
 using Random: MersenneTwister, randn!
 using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c, growth_factor
-using ..GridField: make_k_grid, generate_field, smooth_field_into!, exceedance_fraction,
-                   measure_skewness, measure_rms, shore_update!, shore_update_barrier!, st_barrier
+using ..GridField: make_k_grid, make_k_grids, generate_field, smooth_field_into!,
+                   exceedance_fraction, measure_skewness, measure_rms,
+                   shore_update!, shore_update_barrier!, st_barrier,
+                   apply_tophat_window!, compute_delta_ell!
 
 export mass_from_R, R_from_mass, compute_frmf
 
@@ -99,7 +102,11 @@ Realizations always run serially.  Intra-realization parallelism is provided at 
   Method A).  `:constant` (default): fixed δ_c(z).  `:ST`: Sheth-Tormen moving barrier
   B_ST(σ_R²)/D(z) — spatially uniform, scale-dependent (Method D-ST).
   `(:diffusing, D_B)`: per-cell random-walk barrier with diffusion coefficient D_B (default
-  0.41, the Sheth-Tormen calibration) — Method D-diff; adds ~N³ randn per R step on CPU.
+  0.41) — Method D-diff; adds ~N³ randn per R step on CPU.
+  `:deformation`: per-cell ellipsoidal collapse threshold from the local deformation tensor
+  eigenvalues (Sandvik et al. 2006 / Maggiore & Riotto 2010) — Method E; adds 6 irffts per
+  R step; GPU path is bypassed (all tensor computation on CPU). Expected to approximate SMT
+  for Gaussian ICs without free parameters.
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -164,6 +171,24 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     k_cpu, _ = make_k_grid(N, L)
     k_dev    = to_device(k_cpu)
 
+    # Method E: deformation tensor arrays allocated once per compute_frmf call.
+    # k-component grids and six psi scratch arrays are reused across all realizations
+    # and R steps. GPU path is not used for Method E (tensor computation is CPU-only).
+    use_deformation = barrier === :deformation
+    if use_deformation
+        _, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
+        k_sq_3d   = k_cpu .^ 2f0          # (N÷2+1, N, N) Float32
+        psi_xx    = Array{Float32}(undef, N, N, N)
+        psi_yy    = Array{Float32}(undef, N, N, N)
+        psi_zz    = Array{Float32}(undef, N, N, N)
+        psi_xy    = Array{Float32}(undef, N, N, N)
+        psi_xz    = Array{Float32}(undef, N, N, N)
+        psi_yz    = Array{Float32}(undef, N, N, N)
+        psi_hat   = Array{ComplexF32}(undef, N÷2+1, N, N)
+        dell_arr  = Array{Float32}(undef, N, N, N)
+        tensor_plan = plan_irfft(psi_hat, N; flags=MEASURE)
+    end
+
     # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
     # sigma_meas and s3 are z-independent: (Nreal, n_R).
     f_per          = zeros(Float64, Nreal, n_R, n_z)
@@ -205,12 +230,42 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 ntot   = N^3
                 # Reset diffusing barrier to delta_c at start of each field pass.
                 use_diffusing && fill!(barrier_arr, Float32(1.686))
+                # For deformation barrier, always use the CPU delta_R (tensor computation is CPU-only).
+                field_cpu = field isa Array{ComplexF32,3} ? field : Array(field)
                 for i in n_R:-1:1
                     smooth_field_into!(delta_R, work_hat, field, k_dev, R_arr[i], N, norm, irfft_plan)
                     σ_out[i]  = measure_rms(delta_R)
                     s3_out[i] = measure_skewness(delta_R)
                     dR_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
-                    if use_diffusing
+                    if use_deformation
+                        # --- Method E: deformation tensor threshold ---
+                        # Restore δ̂_R(k) into work_hat (smooth_field_into! consumed it).
+                        apply_tophat_window!(work_hat, field_cpu, k_cpu, R_arr[i])
+                        # Compute the six deformation tensor components in real space.
+                        # Ψ_αβ(x) = IFFT[(kα kβ / k²) δ̂_R(k)] * norm_factor
+                        for (psi_out, ka, kb) in (
+                                (psi_xx, kx_3d, kx_3d),
+                                (psi_yy, ky_3d, ky_3d),
+                                (psi_zz, kz_3d, kz_3d),
+                                (psi_xy, kx_3d, ky_3d),
+                                (psi_xz, kx_3d, kz_3d),
+                                (psi_yz, ky_3d, kz_3d))
+                            @inbounds Threads.@threads :static for ii in eachindex(psi_hat)
+                                k2 = k_sq_3d[ii]
+                                psi_hat[ii] = k2 > 0f0 ? (ka[ii] * kb[ii] / k2) * work_hat[ii] :
+                                              zero(ComplexF32)
+                            end
+                            mul!(psi_out, tensor_plan, psi_hat)
+                            psi_out .*= norm
+                        end
+                        compute_delta_ell!(dell_arr, psi_xx, psi_yy, psi_zz,
+                                           psi_xy, psi_xz, psi_yz)
+                        for j in 1:n_z
+                            Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
+                            cumul[j]   += shore_update_barrier!(shores[j], dR_cpu, dell_arr, Dz_inv)
+                            fout[i, j]  = cumul[j] / ntot
+                        end
+                    elseif use_diffusing
                         # Advance barrier: B[x] += sqrt(2 D_B Δs) * N(0,1) per cell.
                         # Δs > 0 because R decreases → σ increases as i decreases.
                         Δs = i > 1 ? sigma_arr[i-1]^2 - sigma_arr[i]^2 : 0.0
@@ -222,10 +277,8 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                             end
                         end
                         for j in 1:n_z
-                            # Apply redshift scaling: B_z = B / D(z).
                             Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
-                            barrier_z = barrier_arr .* Dz_inv
-                            cumul[j]  += shore_update_barrier!(shores[j], dR_cpu, barrier_z)
+                            cumul[j]  += shore_update_barrier!(shores[j], dR_cpu, barrier_arr, Dz_inv)
                             fout[i, j] = cumul[j] / ntot
                         end
                     else

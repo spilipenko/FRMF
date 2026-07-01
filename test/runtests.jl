@@ -456,6 +456,77 @@ end
     @test all(rsdp.n .>= 0.0)
 end
 
+@testset "smt_hmf" begin
+    A = normalize_amplitude(cosmo)
+    # SMT must be positive
+    for M in [1e12, 1e13, 1e14, 1e15]
+        @test smt_hmf(M, 0.0, A, cosmo) > 0.0
+    end
+    # SMT reduces to PS when q=1, p=0, A_smt=0.5
+    for M in [1e12, 1e14]
+        @test smt_hmf(M, 0.0, A, cosmo; q=1.0, p=0.0, A_smt=0.5) ≈
+              ps_hmf(M, 0.0, A, cosmo) rtol=1e-10
+    end
+    # Decreasing with M on the exponential tail
+    @test smt_hmf(1e13, 0.0, A, cosmo) > smt_hmf(1e15, 0.0, A, cosmo)
+    # At high masses SMT > PS (shallower exponential cutoff due to q=0.707<1)
+    @test smt_hmf(1e15, 0.0, A, cosmo) > ps_hmf(1e15, 0.0, A, cosmo)
+end
+
+@testset "symmetric3x3_eigenvalues" begin
+    # Diagonal matrix: eigenvalues are the diagonal entries in ascending order
+    λ1, λ2, λ3 = symmetric3x3_eigenvalues(3.0, 1.0, 2.0, 0.0, 0.0, 0.0)
+    @test λ1 ≈ 1.0 rtol=1e-12
+    @test λ2 ≈ 2.0 rtol=1e-12
+    @test λ3 ≈ 3.0 rtol=1e-12
+    # Trace identity: λ1 + λ2 + λ3 = tr(A)
+    a11, a22, a33, a12, a13, a23 = 1.0, 2.0, 3.0, 0.5, 0.3, 0.7
+    λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
+    @test λ1 + λ2 + λ3 ≈ a11 + a22 + a33 rtol=1e-10
+    @test λ1 <= λ2 <= λ3
+    # Spherical case (scalar multiple of identity): all equal
+    λ1, λ2, λ3 = symmetric3x3_eigenvalues(2.0, 2.0, 2.0, 0.0, 0.0, 0.0)
+    @test λ1 ≈ 2.0 rtol=1e-12
+    @test λ3 ≈ 2.0 rtol=1e-12
+end
+
+@testset "compute_delta_ell!" begin
+    # Spherical case: all eigenvalues equal → δ_ell = δ_c = 1.686
+    N_t = 4
+    v = 1.0f0 / 3.0f0  # λ = δ/3 for sphere with δ=1
+    psi_xx = fill(v, N_t, N_t, N_t); psi_yy = fill(v, N_t, N_t, N_t)
+    psi_zz = fill(v, N_t, N_t, N_t); psi_xy = zeros(Float32, N_t, N_t, N_t)
+    psi_xz = zeros(Float32, N_t, N_t, N_t); psi_yz = zeros(Float32, N_t, N_t, N_t)
+    delta_ell = similar(psi_xx)
+    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+    @test all(delta_ell .≈ 1.686f0)
+    # Aspherical: δ_ell > δ_c
+    psi_xx2 = fill(0.5f0, N_t, N_t, N_t)  # unequal eigenvalues
+    compute_delta_ell!(delta_ell, psi_xx2, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+    @test all(delta_ell .>= 1.686f0)
+end
+
+@testset "barrier=:deformation" begin
+    N, L = 32, 30.0
+    # Basic run: f in [0,1], n >= 0, shapes correct
+    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:deformation)
+    @test all(re.f .>= 0.0)
+    @test all(re.f .<= 1.0)
+    @test all(re.n .>= 0.0)
+    @test length(re.n) == 8
+    # Deterministic: same seed gives same result
+    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:deformation)
+    @test re.f == re2.f
+    # Different from constant-barrier (eigenvalue criterion modifies thresholds)
+    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    @test re.f != rc.f
+    # Paired mode works
+    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                       barrier=:deformation)
+    @test all(rep.f .>= 0.0)
+    @test all(rep.n .>= 0.0)
+end
+
 @testset "Phase 4: make_fnl_tanh" begin
     A = normalize_amplitude(cosmo)
 

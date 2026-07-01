@@ -6,9 +6,11 @@ using Random: MersenneTwister
 using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
 
-export make_k_grid, generate_field, smooth_field, smooth_field_into!, exceedance_fraction,
-       generate_ng_field, generate_fk_field, measure_skewness, measure_rms,
-       shore_update!, shore_update_barrier!, st_barrier
+export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_into!,
+       exceedance_fraction, generate_ng_field, generate_fk_field,
+       measure_skewness, measure_rms,
+       shore_update!, shore_update_barrier!, st_barrier,
+       apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -31,6 +33,117 @@ function make_k_grid(N::Int, L::Float64)
                   reshape(ky, 1, :, 1).^2 .+
                   reshape(kz, 1, 1, :).^2)
     return k_mag, π * N / L
+end
+
+"""
+    make_k_grids(N, L) -> (k_mag, kx_3d, ky_3d, kz_3d)
+
+Like `make_k_grid` but also returns the three component grids kx, ky, kz as full
+Float32 arrays of shape (N÷2+1, N, N). Used by Method E to form the deformation
+tensor projections k_i k_j / k².
+"""
+function make_k_grids(N::Int, L::Float64)
+    dk  = 2π / L
+    kx1 = Float32.(rfftfreq(N, N) .* dk)  # length N÷2+1
+    ky1 = Float32.(fftfreq(N, N)  .* dk)  # length N
+    kz1 = Float32.(fftfreq(N, N)  .* dk)  # length N
+    Nx  = N ÷ 2 + 1
+    kx_3d = Array{Float32}(undef, Nx, N, N)
+    ky_3d = Array{Float32}(undef, Nx, N, N)
+    kz_3d = Array{Float32}(undef, Nx, N, N)
+    @inbounds for iz in 1:N, iy in 1:N, ix in 1:Nx
+        kx_3d[ix, iy, iz] = kx1[ix]
+        ky_3d[ix, iy, iz] = ky1[iy]
+        kz_3d[ix, iy, iz] = kz1[iz]
+    end
+    k_mag = sqrt.(kx_3d.^2 .+ ky_3d.^2 .+ kz_3d.^2)
+    return k_mag, kx_3d, ky_3d, kz_3d
+end
+
+"""
+    apply_tophat_window!(work_hat, delta_hat, k_mag, R)
+
+Fill `work_hat` with the top-hat filtered Fourier field δ̂_R(k) = δ̂(k) W(|k|R),
+without performing the irfft. Used by Method E after `smooth_field_into!` has
+consumed work_hat, to restore δ̂_R for the deformation tensor projections.
+"""
+function apply_tophat_window!(work_hat::Array{ComplexF32,3},
+                               delta_hat::Array{ComplexF32,3},
+                               k_mag::Array{Float32,3},
+                               R::Float64)
+    R_f32 = Float32(R)
+    @inbounds Threads.@threads :static for i in eachindex(k_mag)
+        work_hat[i] = delta_hat[i] * _tophat_w32(k_mag[i] * R_f32)
+    end
+end
+
+"""
+    symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23) -> (λ1, λ2, λ3)
+
+Analytical eigenvalues of a real symmetric 3×3 matrix, in ascending order λ1 ≤ λ2 ≤ λ3.
+Uses the standard Cardano-based formula; operates entirely in Float64 for accuracy.
+"""
+@inline function symmetric3x3_eigenvalues(a11::Float64, a22::Float64, a33::Float64,
+                                            a12::Float64, a13::Float64, a23::Float64)
+    tr = a11 + a22 + a33
+    q  = tr / 3.0
+
+    # Shift B = A - q*I; compute half-Frobenius norm p of B
+    b11 = a11 - q;  b22 = a22 - q;  b33 = a33 - q
+    p2  = (b11^2 + b22^2 + b33^2 + 2.0*(a12^2 + a13^2 + a23^2)) / 6.0
+    p   = sqrt(p2)
+
+    if p < 1e-10 * (abs(a11) + abs(a22) + abs(a33) + 1e-30)
+        # Nearly diagonal: sort the diagonal entries directly
+        λ1 = min(a11, a22, a33)
+        λ3 = max(a11, a22, a33)
+        λ2 = tr - λ1 - λ3
+        return λ1, λ2, λ3
+    end
+
+    # r = det(B/p) / 2, clamped to [-1, 1] to guard against rounding
+    detB = b11*(b22*b33 - a23^2) - a12*(a12*b33 - a23*a13) + a13*(a12*a23 - b22*a13)
+    r    = clamp(detB / (2.0 * p^3), -1.0, 1.0)
+
+    # Eigenvalues of B/p are 2cos(φ), 2cos(φ+2π/3), 2cos(φ+4π/3)
+    phi = acos(r) / 3.0
+    λa  = q + 2p * cos(phi)
+    λb  = q + 2p * cos(phi + 2π/3)
+    λc  = q + 2p * cos(phi + 4π/3)
+
+    λ1 = min(λa, λb, λc)
+    λ3 = max(λa, λb, λc)
+    λ2 = tr - λ1 - λ3   # use trace identity for numerical stability
+    return λ1, λ2, λ3
+end
+
+"""
+    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+
+Compute the per-cell ellipsoidal collapse threshold δ_ell(x) from the six
+real-space deformation tensor components. Uses the Sandvik et al. (2006)
+formula (cited in Maggiore & Riotto 2010 Paper II eq. 15):
+
+  δ_ell = δ_c [1 + 0.2809 (λ₂-λ₁)^1.3557 + 0.070 (2λ₃-λ₂-λ₁)^1.41205]
+
+where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x).
+The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c (both corrections vanish).
+"""
+function compute_delta_ell!(delta_ell::Array{Float32,3},
+                              psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
+                              psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
+                              psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3})
+    Δc = 1.686
+    α1, α2, α3, α4 = 0.2809, 1.3557, 0.070, 1.41205
+    @inbounds for i in eachindex(delta_ell)
+        λ1, λ2, λ3 = symmetric3x3_eigenvalues(
+            Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i])
+        )
+        oblate  = λ2 - λ1                  # ≥ 0 by ascending ordering
+        prolate = 2λ3 - λ2 - λ1            # ≥ 0 by ascending ordering
+        delta_ell[i] = Float32(Δc * (1.0 + α1 * oblate^α2 + α3 * prolate^α4))
+    end
 end
 
 # O(1) linear interpolation in a linear-x spaced LUT, Float32 throughout.
@@ -353,6 +466,24 @@ function shore_update_barrier!(shore::Array{Bool,3}, delta_R::Array{Float32,3},
     count = 0
     @inbounds for i in eachindex(delta_R)
         newly = (!shore[i]) & (delta_R[i] > barrier[i])
+        shore[i] = shore[i] | newly
+        count += newly
+    end
+    return count
+end
+
+"""
+    shore_update_barrier!(shore, delta_R, barrier, scale) -> Int
+
+Like `shore_update_barrier!` but multiplies the barrier by a uniform `scale` factor
+before comparison (e.g. `scale = 1/D(z)` to apply redshift). Avoids allocating a
+scaled copy of the barrier array for each redshift.
+"""
+function shore_update_barrier!(shore::Array{Bool,3}, delta_R::Array{Float32,3},
+                                barrier::Array{Float32,3}, scale::Float32)
+    count = 0
+    @inbounds for i in eachindex(delta_R)
+        newly = (!shore[i]) & (delta_R[i] > barrier[i] * scale)
         shore[i] = shore[i] | newly
         count += newly
     end
