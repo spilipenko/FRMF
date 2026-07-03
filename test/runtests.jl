@@ -728,3 +728,52 @@ end
 
     @test isfinite(ratio_lv_running(1e13, 0.0, F, A, cosmo; Nk=40, Nmu=8))
 end
+
+@testset "ICs: ng_whitenoise" begin
+    using FFTW: rfft
+    using Statistics: mean, std
+    N, L = 32, 30.0
+    A = normalize_amplitude(cosmo)
+
+    # Gaussian field: deconvolution returns approximately N(0,1) white noise
+    dh_g, norm_g, _ = generate_field(N, L, A, cosmo; seed=7)
+    wn = ng_whitenoise(dh_g, A, cosmo, N, L)
+    @test size(wn) == (N, N, N)
+    @test eltype(wn) == Float32
+    @test abs(mean(wn)) < 0.1
+    @test abs(std(wn) - 1.0) < 0.15
+
+    # Roundtrip: rfft(wn) * sqrt(P(k)) ≈ dh_g
+    k_mag, _ = make_k_grid(N, L)
+    wn_hat = rfft(wn)
+    recon = similar(dh_g)
+    for i in eachindex(k_mag)
+        k = Float64(k_mag[i])
+        recon[i] = k > 0.0 ? wn_hat[i] * Float32(sqrt(power_spectrum(k, A, cosmo))) :
+                              zero(ComplexF32)
+    end
+    @test recon ≈ dh_g rtol=1e-4
+
+    # NG field (fNL=100): output differs from Gaussian case
+    fNL = 100.0
+    dh_ng, _, _ = generate_ng_field(N, L, A, cosmo, fNL; seed=7)
+    wn_ng = ng_whitenoise(dh_ng, A, cosmo, N, L)
+    @test size(wn_ng) == (N, N, N)
+    @test wn_ng != wn
+end
+
+@testset "ICs: write_ginnungagap_wn" begin
+    using HDF5: h5open
+    N = 16
+    wn = randn(Float32, N, N, N)
+    fname = tempname() * ".h5"
+    write_ginnungagap_wn(fname, wn)
+    h5open(fname, "r") do f
+        @test haskey(f, "wn")
+        ds = f["wn"]
+        @test size(ds) == (N, N, N)
+        @test eltype(read(ds)) == Float32
+        @test length(keys(f)) == 1        # only "wn", no other datasets/groups
+    end
+    rm(fname)
+end

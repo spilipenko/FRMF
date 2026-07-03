@@ -8,6 +8,7 @@ include("GridField.jl")
 include("Barrier.jl")
 include("MassFunction.jl")
 include("NonGaussian.jl")
+include("ICs.jl")
 
 using .Cosmology
 using .PowerSpectrum
@@ -17,6 +18,7 @@ using .GridField
 using .Barrier
 using .MassFunction
 using .NonGaussian
+using .ICs
 
 export CosmologyParams, planck2015, rho_bar_m, hubble_E
 export transfer_function, tophat_window, power_spectrum, sigma_R,
@@ -31,6 +33,7 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
        setup!, reset!, compute_step!, barrier_name
 export mass_from_R, R_from_mass, compute_frmf
+export ng_whitenoise, write_ginnungagap_wn
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,
        make_fnl_tanh, make_fnl_step, make_fnl_powerlaw, make_fnl_gaussian,
