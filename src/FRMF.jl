@@ -5,6 +5,7 @@ include("PowerSpectrum.jl")
 include("GrowthFactor.jl")
 include("PressSchechter.jl")
 include("GridField.jl")
+include("Barrier.jl")
 include("MassFunction.jl")
 include("NonGaussian.jl")
 
@@ -13,6 +14,7 @@ using .PowerSpectrum
 using .GrowthFactor
 using .PressSchechter
 using .GridField
+using .Barrier
 using .MassFunction
 using .NonGaussian
 
@@ -26,6 +28,8 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
        measure_skewness, measure_rms,
        shore_update!, shore_update_barrier!, st_barrier,
        apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!
+export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
+       setup!, reset!, compute_step!, barrier_name
 export mass_from_R, R_from_mass, compute_frmf
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,

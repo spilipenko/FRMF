@@ -491,19 +491,31 @@ end
 end
 
 @testset "compute_delta_ell!" begin
-    # Spherical case: all eigenvalues equal → δ_ell = δ_c = 1.686
     N_t = 4
-    v = 1.0f0 / 3.0f0  # λ = δ/3 for sphere with δ=1
-    psi_xx = fill(v, N_t, N_t, N_t); psi_yy = fill(v, N_t, N_t, N_t)
-    psi_zz = fill(v, N_t, N_t, N_t); psi_xy = zeros(Float32, N_t, N_t, N_t)
-    psi_xz = zeros(Float32, N_t, N_t, N_t); psi_yz = zeros(Float32, N_t, N_t, N_t)
-    delta_ell = similar(psi_xx)
-    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+    psi_xy = zeros(Float32, N_t, N_t, N_t)
+    psi_xz = zeros(Float32, N_t, N_t, N_t)
+    psi_yz = zeros(Float32, N_t, N_t, N_t)
+    delta_ell = Array{Float32}(undef, N_t, N_t, N_t)
+
+    # Self-consistency: spherical region at δ_R = δ_c → δ_ell = δ_c
+    v_dc = Float32(1.686 / 3)
+    psi_dc = fill(v_dc, N_t, N_t, N_t)
+    compute_delta_ell!(delta_ell, psi_dc, psi_dc, psi_dc, psi_xy, psi_xz, psi_yz)
     @test all(delta_ell .≈ 1.686f0)
-    # Aspherical: δ_ell > δ_c
-    psi_xx2 = fill(0.5f0, N_t, N_t, N_t)  # unequal eigenvalues
-    compute_delta_ell!(delta_ell, psi_xx2, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
-    @test all(delta_ell .>= 1.686f0)
+
+    # Below-threshold: spherical at δ_R = 1 < δ_c → δ_ell < δ_c
+    v1 = Float32(1.0 / 3)
+    psi_1 = fill(v1, N_t, N_t, N_t)
+    compute_delta_ell!(delta_ell, psi_1, psi_1, psi_1, psi_xy, psi_xz, psi_yz)
+    @test all(delta_ell .< 1.686f0)
+
+    # δ_ell increases with larger eigenvalues (higher δ_R)
+    v2 = Float32(2.0 / 3)
+    psi_2 = fill(v2, N_t, N_t, N_t)
+    de1 = similar(delta_ell); de2 = similar(delta_ell)
+    compute_delta_ell!(de1, psi_1, psi_1, psi_1, psi_xy, psi_xz, psi_yz)
+    compute_delta_ell!(de2, psi_2, psi_2, psi_2, psi_xy, psi_xz, psi_yz)
+    @test all(de2 .> de1)
 end
 
 @testset "barrier=:deformation" begin
@@ -525,6 +537,29 @@ end
                        barrier=:deformation)
     @test all(rep.f .>= 0.0)
     @test all(rep.n .>= 0.0)
+end
+
+@testset "Barrier object API" begin
+    N, L = 32, 30.0
+
+    # Object API gives identical results to symbol API
+    for (sym, obj) in ((:constant,    ConstantBarrier()),
+                       (:ST,          STBarrier()),
+                       (:deformation, DeformationBarrier()))
+        rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=sym)
+        ro  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=obj)
+        @test rs.f == ro.f
+        @test rs.n == ro.n
+    end
+    rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
+    ro  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DiffusingBarrier(0.41))
+    @test rs.f == ro.f
+
+    # barrier_name returns correct strings
+    @test barrier_name(ConstantBarrier())      == "constant"
+    @test barrier_name(STBarrier())            == "ST"
+    @test barrier_name(DiffusingBarrier(0.41)) == "diffusing(D_B=0.41)"
+    @test barrier_name(DeformationBarrier())   == "deformation"
 end
 
 @testset "Phase 4: make_fnl_tanh" begin

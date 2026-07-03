@@ -3,21 +3,33 @@ module MassFunction
 using FFTW: plan_irfft, set_num_threads, MEASURE
 using LinearAlgebra: mul!
 using ProgressMeter: Progress, next!
-using Random: MersenneTwister, randn!
 using Statistics: mean, std
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c, growth_factor
-using ..GridField: make_k_grid, make_k_grids, generate_field, smooth_field_into!,
+using ..GridField: make_k_grid, generate_field, smooth_field_into!,
                    exceedance_fraction, measure_skewness, measure_rms,
-                   shore_update!, shore_update_barrier!, st_barrier,
-                   apply_tophat_window!, compute_delta_ell!
+                   shore_update!, shore_update_barrier!
+using ..Barrier: AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier,
+                  DeformationBarrier, setup!, reset!, compute_step!, barrier_name
 
 export mass_from_R, R_from_mass, compute_frmf
 
 # CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
 _make_irfft_plan(w::Array{ComplexF32}, N) = plan_irfft(w, N; flags=MEASURE)
 _make_irfft_plan(w::AbstractArray, N)     = plan_irfft(w, N)
+
+# Convert legacy symbol/tuple barrier API to AbstractBarrier objects.
+_resolve_barrier(b::AbstractBarrier) = b
+_resolve_barrier(::Nothing)          = ConstantBarrier()
+_resolve_barrier(s::Symbol) =
+    s === :constant    ? ConstantBarrier()    :
+    s === :ST          ? STBarrier()          :
+    s === :deformation ? DeformationBarrier() :
+    error("unknown barrier symbol :$s")
+_resolve_barrier(t::Tuple) =
+    t[1] === :diffusing ? DiffusingBarrier(Float64(t[2])) :
+    error("unknown barrier tuple $t")
 
 """
     mass_from_R(R, cosmo) -> Float64
@@ -153,15 +165,6 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     k_nyq     = π * N / L
 
     set_num_threads(fftw_threads)
-    mode_str = paired ? "paired" : "unpaired"
-    z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
-    gpu_str  = to_device === identity ? "cpu" : "gpu"
-    barrier_str = !shoreline ? "" :
-                  barrier === :constant   ? "/constant" :
-                  barrier === :ST         ? "/ST" :
-                  barrier isa Tuple       ? "/diffusing(D_B=$(barrier[2]))" : "/unknown"
-    meth_str = (shoreline ? "shoreline" : "exceedance") * barrier_str
-    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, method=$meth_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     M_arr         = mass_from_R.(R_arr, Ref(cosmo))
     sigma_arr     = [sigma_R(R, A, cosmo) for R in R_arr]
@@ -171,23 +174,16 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     k_cpu, _ = make_k_grid(N, L)
     k_dev    = to_device(k_cpu)
 
-    # Method E: deformation tensor arrays allocated once per compute_frmf call.
-    # k-component grids and six psi scratch arrays are reused across all realizations
-    # and R steps. GPU path is not used for Method E (tensor computation is CPU-only).
-    use_deformation = barrier === :deformation
-    if use_deformation
-        _, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
-        k_sq_3d   = k_cpu .^ 2f0          # (N÷2+1, N, N) Float32
-        psi_xx    = Array{Float32}(undef, N, N, N)
-        psi_yy    = Array{Float32}(undef, N, N, N)
-        psi_zz    = Array{Float32}(undef, N, N, N)
-        psi_xy    = Array{Float32}(undef, N, N, N)
-        psi_xz    = Array{Float32}(undef, N, N, N)
-        psi_yz    = Array{Float32}(undef, N, N, N)
-        psi_hat   = Array{ComplexF32}(undef, N÷2+1, N, N)
-        dell_arr  = Array{Float32}(undef, N, N, N)
-        tensor_plan = plan_irfft(psi_hat, N; flags=MEASURE)
-    end
+    # Resolve barrier (accepts AbstractBarrier objects or legacy symbols/tuples).
+    # setup! allocates any scratch arrays the barrier needs; called once per run.
+    resolved_barrier = _resolve_barrier(barrier)
+    setup!(resolved_barrier, N, L, sigma_arr)
+
+    mode_str = paired ? "paired" : "unpaired"
+    z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
+    gpu_str  = to_device === identity ? "cpu" : "gpu"
+    meth_str = shoreline ? "shoreline/" * barrier_name(resolved_barrier) : "exceedance"
+    println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, method=$meth_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
     # sigma_meas and s3 are z-independent: (Nreal, n_R).
@@ -207,20 +203,9 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         irfft_plan = _make_irfft_plan(work_hat, N)
 
         if shoreline
-            # Methods B / D-ST / D-diff: first-upcrossing shoreline, large R to small R.
-            # Barrier variants (only differ in how `threshold` is determined per step):
-            #   :constant  — fixed dc_arr[j] (Method B)
-            #   :ST        — Sheth-Tormen scalar B_ST(σ_R²)/D(z) (Method D-ST)
-            #   (:diffusing, D_B) — per-cell random-walk barrier (Method D-diff)
-            # GPU: irfft on GPU; delta_R downloaded to CPU once per R for shore step.
-            # D-diff barrier always on CPU; barrier_rng seeded from r so paired fields
-            # sharing the same r also share the same barrier trajectory.
-            use_diffusing = barrier isa Tuple && barrier[1] === :diffusing
-            D_B = use_diffusing ? Float64(barrier[2]) : 0.0
-            barrier_rng   = use_diffusing ? MersenneTwister(seed + r - 1 + 100_000) : nothing
-            barrier_arr   = use_diffusing ? fill(Float32(1.686), N, N, N) : nothing
-            noise_buf     = use_diffusing ? Array{Float32}(undef, N, N, N) : nothing
-
+            # Shoreline first-upcrossing: R large → small. Barrier type determines
+            # the threshold per step via compute_step!. GPU: irfft on device; delta_R
+            # downloaded to CPU for shore_update. Barrier always runs on CPU.
             function _shore_loop(field)
                 shores = [zeros(Bool, N, N, N) for _ in 1:n_z]
                 fout   = zeros(Float64, n_R, n_z)
@@ -228,67 +213,23 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 s3_out = zeros(Float64, n_R)
                 cumul  = zeros(Int, n_z)
                 ntot   = N^3
-                # Reset diffusing barrier to delta_c at start of each field pass.
-                use_diffusing && fill!(barrier_arr, Float32(1.686))
-                # For deformation barrier, always use the CPU delta_R (tensor computation is CPU-only).
                 field_cpu = field isa Array{ComplexF32,3} ? field : Array(field)
+                reset!(resolved_barrier, r, seed)
                 for i in n_R:-1:1
                     smooth_field_into!(delta_R, work_hat, field, k_dev, R_arr[i], N, norm, irfft_plan)
                     σ_out[i]  = measure_rms(delta_R)
                     s3_out[i] = measure_skewness(delta_R)
                     dR_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
-                    if use_deformation
-                        # --- Method E: deformation tensor threshold ---
-                        # Restore δ̂_R(k) into work_hat (smooth_field_into! consumed it).
-                        apply_tophat_window!(work_hat, field_cpu, k_cpu, R_arr[i])
-                        # Compute the six deformation tensor components in real space.
-                        # Ψ_αβ(x) = IFFT[(kα kβ / k²) δ̂_R(k)] * norm_factor
-                        for (psi_out, ka, kb) in (
-                                (psi_xx, kx_3d, kx_3d),
-                                (psi_yy, ky_3d, ky_3d),
-                                (psi_zz, kz_3d, kz_3d),
-                                (psi_xy, kx_3d, ky_3d),
-                                (psi_xz, kx_3d, kz_3d),
-                                (psi_yz, ky_3d, kz_3d))
-                            @inbounds Threads.@threads :static for ii in eachindex(psi_hat)
-                                k2 = k_sq_3d[ii]
-                                psi_hat[ii] = k2 > 0f0 ? (ka[ii] * kb[ii] / k2) * work_hat[ii] :
-                                              zero(ComplexF32)
-                            end
-                            mul!(psi_out, tensor_plan, psi_hat)
-                            psi_out .*= norm
+                    thr = compute_step!(resolved_barrier, field_cpu, k_cpu, norm,
+                                        i, sigma_arr, R_arr[i])
+                    for j in 1:n_z
+                        Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
+                        if thr isa Float32
+                            cumul[j] += shore_update!(shores[j], dR_cpu, thr * Dz_inv)
+                        else
+                            cumul[j] += shore_update_barrier!(shores[j], dR_cpu, thr, Dz_inv)
                         end
-                        compute_delta_ell!(dell_arr, psi_xx, psi_yy, psi_zz,
-                                           psi_xy, psi_xz, psi_yz)
-                        for j in 1:n_z
-                            Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
-                            cumul[j]   += shore_update_barrier!(shores[j], dR_cpu, dell_arr, Dz_inv)
-                            fout[i, j]  = cumul[j] / ntot
-                        end
-                    elseif use_diffusing
-                        # Advance barrier: B[x] += sqrt(2 D_B Δs) * N(0,1) per cell.
-                        # Δs > 0 because R decreases → σ increases as i decreases.
-                        Δs = i > 1 ? sigma_arr[i-1]^2 - sigma_arr[i]^2 : 0.0
-                        if Δs > 0.0
-                            randn!(barrier_rng, noise_buf)
-                            coeff = Float32(sqrt(2.0 * D_B * Δs))
-                            @inbounds for k in eachindex(barrier_arr)
-                                barrier_arr[k] += coeff * noise_buf[k]
-                            end
-                        end
-                        for j in 1:n_z
-                            Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
-                            cumul[j]  += shore_update_barrier!(shores[j], dR_cpu, barrier_arr, Dz_inv)
-                            fout[i, j] = cumul[j] / ntot
-                        end
-                    else
-                        for j in 1:n_z
-                            thr = barrier === :ST ?
-                                Float32(st_barrier(sigma_arr[i]^2) / growth_factor(z_arr[j], cosmo)) :
-                                Float32(dc_arr[j])
-                            cumul[j]   += shore_update!(shores[j], dR_cpu, thr)
-                            fout[i, j]  = cumul[j] / ntot
-                        end
+                        fout[i, j] = cumul[j] / ntot
                     end
                 end
                 return fout, σ_out, s3_out
