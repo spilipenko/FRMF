@@ -36,6 +36,32 @@ cd FRMF
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
+`Pkg.instantiate()` is a **one-time step per machine** — it downloads and precompiles all
+dependencies into `~/.julia`. Run it from a terminal, not from inside a notebook.
+
+### Jupyter/IJulia setup
+
+To use the notebooks in `notebooks/`, register a kernel that launches pre-activated in the
+FRMF project, so notebooks never need `Pkg.activate`/`Pkg.instantiate` calls themselves:
+
+```julia
+using IJulia
+installkernel("Julia FRMF", "--project=/absolute/path/to/FRMF")
+```
+
+Select "Julia FRMF" as the kernel (Kernel → Change Kernel) — `include("src/FRMF.jl"); using .FRMF`
+should then just work. Putting `Pkg.activate`/`Pkg.instantiate()` in the notebook instead is an
+anti-pattern: if the activated path isn't identical on every kernel start, Julia treats it as a
+different environment and recompiles all packages from scratch every time.
+
+If packages still recompile on every kernel start after switching to a dedicated kernel:
+- Check `julia -e 'println(DEPOT_PATH)'` points at a persistent directory (not reset between
+  sessions, e.g. by an ephemeral container `$HOME`).
+- Make sure `Manifest.toml` is committed and unchanged — if `Pkg.instantiate()` re-resolves
+  different package versions each run, the precompile cache is invalidated every time.
+- Check that `.CondaPkg/` (PythonPlot's Python/matplotlib environment) persists between
+  sessions.
+
 ## Quick start
 
 ### Gaussian HMF
