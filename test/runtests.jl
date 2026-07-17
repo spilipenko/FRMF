@@ -519,6 +519,29 @@ end
     # factor rescales Δc linearly (spherical case: δ_ell = 1.686*factor)
     compute_delta_ell!(delta_ell, psi_dc, psi_dc, psi_dc, psi_xy, psi_xz, psi_yz; factor=0.84)
     @test all(delta_ell .≈ 1.686f0 * 0.84f0)
+
+    # Threading regression: per-cell varying (non-uniform) inputs must match a plain serial
+    # loop over the same formula -- guards against indexing/race bugs in the Threads.@threads
+    # parallelization (each cell should depend only on its own six inputs).
+    N_t2 = 6
+    pxx = randn(Float32, N_t2, N_t2, N_t2) .* 0.3f0
+    pyy = randn(Float32, N_t2, N_t2, N_t2) .* 0.3f0
+    pzz = randn(Float32, N_t2, N_t2, N_t2) .* 0.3f0
+    pxy = randn(Float32, N_t2, N_t2, N_t2) .* 0.1f0
+    pxz = randn(Float32, N_t2, N_t2, N_t2) .* 0.1f0
+    pyz = randn(Float32, N_t2, N_t2, N_t2) .* 0.1f0
+    de_parallel = Array{Float32}(undef, N_t2, N_t2, N_t2)
+    compute_delta_ell!(de_parallel, pxx, pyy, pzz, pxy, pxz, pyz; factor=0.84)
+
+    de_serial = Array{Float32}(undef, N_t2, N_t2, N_t2)
+    Δc_s = 1.686 * 0.84
+    for i in eachindex(de_serial)
+        λ1, λ2, λ3 = symmetric3x3_eigenvalues(Float64(pxx[i]), Float64(pyy[i]), Float64(pzz[i]),
+                                               Float64(pxy[i]), Float64(pxz[i]), Float64(pyz[i]))
+        ob, pr = λ2 - λ1, 2λ3 - λ2 - λ1
+        de_serial[i] = Float32(Δc_s * (1.0 + 0.2809*ob^1.3557 + 0.070*pr^1.41205))
+    end
+    @test de_parallel == de_serial
 end
 
 @testset "barrier=:deformation" begin

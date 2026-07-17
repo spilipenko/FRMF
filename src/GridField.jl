@@ -131,6 +131,10 @@ where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x), and �
 passed through from `DeformationBarrier.factor`.
 The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c (both corrections vanish), independent of
 the common eigenvalue's magnitude.
+
+Dominates `DeformationBarrier`'s per-step cost (~85% of wall time at N=512, unthreaded);
+parallelized with `Threads.@threads` — embarrassingly parallel, each cell writes only its
+own `delta_ell[i]` and `symmetric3x3_eigenvalues` is a pure allocation-free function.
 """
 function compute_delta_ell!(delta_ell::Array{Float32,3},
                               psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
@@ -139,7 +143,7 @@ function compute_delta_ell!(delta_ell::Array{Float32,3},
                               factor::Float64=1.0)
     Δc = 1.686 * factor
     α1, α2, α3, α4 = 0.2809, 1.3557, 0.070, 1.41205
-    @inbounds for i in eachindex(delta_ell)
+    @inbounds Threads.@threads :static for i in eachindex(delta_ell)
         λ1, λ2, λ3 = symmetric3x3_eigenvalues(
             Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
             Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i])
