@@ -7,6 +7,7 @@
 # Julia package build artifacts
 /docs/build/
 /docs/site/
+.CondaPkg/
 
 # Jupyter notebook checkpoints
 .ipynb_checkpoints/

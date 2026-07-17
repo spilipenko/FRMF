@@ -118,7 +118,7 @@ Uses the standard Cardano-based formula; operates entirely in Float64 for accura
 end
 
 """
-    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0)
 
 Compute the per-cell ellipsoidal collapse threshold δ_ell(x) from the six
 real-space deformation tensor components. Uses the Sandvik et al. (2006)
@@ -126,14 +126,18 @@ formula (cited in Maggiore & Riotto 2010 Paper II eq. 15):
 
   δ_ell = δ_c [1 + 0.2809 (λ₂-λ₁)^1.3557 + 0.070 (2λ₃-λ₂-λ₁)^1.41205]
 
-where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x).
-The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c (both corrections vanish).
+where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x), and δ_c = 1.686 * factor.
+`factor` rescales the spherical-collapse threshold (default 1.0 = unmodified Δc=1.686);
+passed through from `DeformationBarrier.factor`.
+The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c (both corrections vanish), independent of
+the common eigenvalue's magnitude.
 """
 function compute_delta_ell!(delta_ell::Array{Float32,3},
                               psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
                               psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
-                              psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3})
-    Δc = 1.686
+                              psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
+                              factor::Float64=1.0)
+    Δc = 1.686 * factor
     α1, α2, α3, α4 = 0.2809, 1.3557, 0.070, 1.41205
     @inbounds for i in eachindex(delta_ell)
         λ1, λ2, λ3 = symmetric3x3_eigenvalues(
@@ -143,6 +147,7 @@ function compute_delta_ell!(delta_ell::Array{Float32,3},
         oblate  = λ2 - λ1                  # ≥ 0 by ascending ordering
         prolate = 2λ3 - λ2 - λ1            # ≥ 0 by ascending ordering
         delta_ell[i] = Float32(Δc * (1.0 + α1 * oblate^α2 + α3 * prolate^α4))
+       # delta_ell[i] = Float32(Δc/3 + λ2 + λ3)   # earlier test variant, superseded
     end
 end
 

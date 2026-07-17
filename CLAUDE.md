@@ -76,7 +76,8 @@ Always run with `--project=.` from the repo root.
 FRMF/
 ├── README.md                    # GitHub README: install, usage, examples
 ├── Project.toml                 # dependencies: FFTW, QuadGK, SpecialFunctions,
-│                                #   PyPlot, IJulia, Statistics, Random, ProgressMeter, LoopVectorization
+│                                #   PythonPlot, IJulia, Statistics, Random, ProgressMeter,
+│                                #   LoopVectorization, HDF5
 ├── Manifest.toml
 ├── src/
 │   ├── FRMF.jl                  # top-level module; includes and re-exports all submodules
@@ -86,13 +87,19 @@ FRMF/
 │   │                            #   poisson_kernel
 │   ├── GrowthFactor.jl          # growth_factor (Heath integral), delta_c
 │   ├── PressSchechter.jl        # ps_hmf, ps_exceedance,
-│   │                            #   ps_hmf_box, ps_exceedance_box (box-limited σ variants)
-│   ├── GridField.jl             # make_k_grid, generate_field (rfft), smooth_field,
+│   │                            #   ps_hmf_box, ps_exceedance_box (box-limited σ variants),
+│   │                            #   smt_hmf (Sheth-Mo-Tormen, q=0.707 p=0.3 A≈0.3222)
+│   ├── GridField.jl             # make_k_grid/make_k_grids, generate_field (rfft), smooth_field,
 │   │                            #   exceedance_fraction, generate_ng_field, measure_skewness,
-│   │                            #   measure_rms; GPU AbstractArray dispatch via _tophat_w32
-│   ├── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf
-│   └── NonGaussian.jl           # skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
-│                                #   ratio_lv, ratio_mvj, ratio_grossi; make_fnl_* constructors
+│   │                            #   measure_rms, shore_update!, shore_update_barrier!, st_barrier,
+│   │                            #   apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!
+│   │                            #   GPU AbstractArray dispatch via _tophat_w32
+│   ├── Barrier.jl               # AbstractBarrier + 4 concrete types; see Barrier section below
+│   ├── MassFunction.jl          # mass_from_R, R_from_mass, compute_frmf,
+│   │                            #   save_frmf_result, load_frmf_result (HDF5)
+│   ├── NonGaussian.jl           # skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
+│   │                            #   ratio_lv, ratio_mvj, ratio_grossi; make_fnl_* constructors
+│   └── ICs.jl                   # ng_whitenoise, write_ginnungagap_wn; see ICs section below
 ├── notebooks/
 │   ├── phase1-gaussian-mf-single.ipynb   # Phase 1 analysis: FRMF vs PS, N=128, L=60 h⁻¹Mpc
 │   ├── phase2-convergence.ipynb          # Phase 2 convergence study
@@ -100,11 +107,15 @@ FRMF/
 │   ├── phase3-non-gaussian-mf.ipynb      # Phase 3 HMF: FRMF n_NG/n_G vs LV/MVJ/Grossi, fNL=±100
 │   ├── phase3-multiz-plots.ipynb         # Plots from multi-z run; loads results/multiz.jls
 │   ├── phase4-running-fnl.ipynb          # Phase 4: Baldi tanh model S3 and HMF ratio
-│   └── phase5-running-fnl.ipynb          # Phase 5: step/powerlaw/Gaussian F(k) models
+│   ├── phase5-running-fnl.ipynb          # Phase 5: step/powerlaw/Gaussian F(k) models
+│   ├── phase6-shoreline-convergence.ipynb # Phase 6: Method B vs PS, n_R convergence (N=512)
+│   ├── Compare_Stahl24.ipynb             # Comparison with Stahl et al. 2404.03244 simulations
+│   └── Compare_Simulations.ipynb         # FRMF vs Rockstar sim catalogs: Stahl/Baldi, all barriers
 ├── scripts/                              # Non-interactive runners for remote/HPC use
 │   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
 │   ├── benchmark.jl                      # Timing benchmark for N=256..2048
-│   └── benchmark_pipeline.jl             # Per-step pipeline breakdown for a single realization
+│   ├── benchmark_pipeline.jl             # Per-step pipeline breakdown for a single realization
+│   └── make_ics.jl                       # Ginnungagap white-noise ICs: Stahl et al. and Baldi et al. setups
 ├── results/                              # Output files from scripts (gitignored except .gitkeep)
 └── test/
     └── runtests.jl              # unit tests covering all submodules
@@ -118,6 +129,7 @@ Scripts in `scripts/` are designed to run non-interactively on remote machines:
 julia --project=. scripts/run_multiz.jl [output.jls]
 JULIA_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
 FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark_pipeline.jl
+JULIA_NUM_THREADS=8 julia --project=. scripts/make_ics.jl [output_dir]
 ```
 
 Two hard rules for all scripts:
@@ -131,10 +143,12 @@ Two hard rules for all scripts:
 | `Cosmology` | `CosmologyParams`, `planck2015`, `rho_bar_m`, `hubble_E` | Planck 2015 defaults; immutable struct |
 | `PowerSpectrum` | `sigma_R`, `sigma_R_box`, `normalize_amplitude`, `poisson_kernel` | All integrals in log-k via QuadGK; `poisson_kernel` M(k) = 2k²T(k)×3000²/(3Ω_m) |
 | `GrowthFactor` | `growth_factor`, `delta_c` | Heath (1977) integral; D(z=0)=1 |
-| `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` | `_box` variants use σ integrated over [k_min, k_Nyq] for finite-box comparison |
-| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `generate_fk_field`, `measure_skewness`, `measure_rms`, `shore_update!`, `shore_update_barrier!`, `st_barrier` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field`: constant f_NL (Phase 3). `generate_fk_field(N,L,A,cosmo,F)`: scale-dependent F(k) (Phase 4/5); applies F(k)·FFT[φ_G²] in Fourier space then adds to φ_G. Both accept `anti::Bool=false`. **GPU dispatch**: `smooth_field_into!`, `exceedance_fraction`, `measure_skewness`, `measure_rms` all have `AbstractArray` overloads (GPU path) alongside the `Array{Float32,3}` methods (`@tturbo` CPU path). `_tophat_w32` is a GPU-callable Float32 top-hat kernel used in the AbstractArray path. `st_barrier(s)` returns the Sheth-Tormen barrier height at variance s (hardcoded a=0.707, b=0.485, c=0.615). `shore_update_barrier!` is the per-cell-threshold variant of `shore_update!`. |
-| `MassFunction` | `compute_frmf` | Returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator` (must support `anti::Bool=false` kwarg when `paired=true`); `paired=true` for Angulo-Pontzen variance suppression; intra-realization parallelism via Julia threads and FFTW threads. **Multi-z**: `z` may be scalar or `AbstractVector`; scalar gives 1D arrays (backward compatible), vector gives 2D (n_R × n_z) for `f`, `n`, `n_std`, `nu`, `dc`, plus `z` field in returned tuple; expensive field generation and smoothing run only once. **GPU**: `to_device=identity` (default, CPU); pass `CuArray` or `ROCArray` to run the smoothing loop on GPU — see GPU section below. **Barrier**: `barrier=:constant` (default), `:ST` (Sheth-Tormen Method D-ST), or `(:diffusing, D_B)` (random-walk barrier Method D-diff, default D_B=0.41). Only active when `shoreline=true`; silently ignored for Method A. **TODO**: decide whether `barrier` should also apply to Method A (shoreline=false) — currently ignored; discuss before implementing. |
+| `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box`, `smt_hmf` | `_box` variants use σ integrated over [k_min, k_Nyq]. `smt_hmf(M,z,A,cosmo; q,p,A_smt)`: Sheth-Mo-Tormen (2001) MF; q=0.707, p=0.3, A≈0.3222; reduces to PS when q=1,p=0,A=0.5 |
+| `GridField` | `generate_field`, `smooth_field`, `exceedance_fraction`, `generate_ng_field`, `generate_fk_field`, `measure_skewness`, `measure_rms`, `shore_update!`, `shore_update_barrier!`, `st_barrier`, `make_k_grids`, `apply_tophat_window!`, `symmetric3x3_eigenvalues`, `compute_delta_ell!` | Uses `rfft`/`irfft` throughout; normalization factor N^{3/2}/L^{3/2} applied after IFFT. `generate_ng_field`: constant f_NL. `generate_fk_field(N,L,A,cosmo,F)`: scale-dependent F(k). Both accept `anti::Bool=false`. **GPU dispatch**: `smooth_field_into!`, `exceedance_fraction`, `measure_skewness`, `measure_rms` have `AbstractArray` overloads. `make_k_grids` returns kx/ky/kz component grids for Method E. `apply_tophat_window!` refills work_hat without irfft (used by `DeformationBarrier`). `symmetric3x3_eigenvalues`: inline Cardano solver (Float64, no allocs). `compute_delta_ell!(...; factor=1.0)`: Sandvik asphericity formula per cell, δ_c = 1.686*`factor`. |
+| `Barrier` | `AbstractBarrier`, `ConstantBarrier`, `STBarrier`, `DiffusingBarrier`, `DeformationBarrier`; `setup!`, `reset!`, `compute_step!`, `barrier_name` | Barrier strategy pattern; see Barrier section below. Each subtype owns its scratch arrays. `setup!(b,N,L,sigma_arr)` allocates once per `compute_frmf` call. `reset!(b,r,seed)` resets mutable state per realization. `compute_step!` returns `Float32` (scalar, for Constant/ST) or `Array{Float32,3}` (per-cell, for Diffusing/Deformation). Legacy symbol API (`:constant`, `:ST`, `(:diffusing,D_B)`, `:deformation`) still works via `_resolve_barrier` (uses `factor=1.0` for `:deformation`). `DeformationBarrier(factor=1.0)`: rescales the Sandvik threshold to `1.686*factor`; forwarded to `compute_delta_ell!` every step. `barrier_name` includes the factor, e.g. `"deformation(factor=0.84)"`. |
+| `MassFunction` | `compute_frmf`, `save_frmf_result`, `load_frmf_result` | `compute_frmf` returns NamedTuple with R, M, f, n, **n_std**, sigma_M, sigma_M_box, sigma_M_measured, s3_mean, s3_std, nu, A, dc, k_min, k_nyq. `n_std` is sample std of n across realizations; divide by √Nreal for error on mean. Accepts `generator`, `paired`, `fftw_threads`, `to_device`, `shoreline`, `barrier`. **Barrier kwarg**: accepts `AbstractBarrier` objects (preferred) or legacy symbols. `_shore_loop` dispatches to `compute_step!` — adding new barriers requires no changes here. **TODO**: decide whether `barrier` should apply to `shoreline=false` (Method A/C); currently ignored. `save_frmf_result(dest, result)`/`load_frmf_result(src)`: round-trip the full NamedTuple to/from HDF5 (`dest`/`src` is a file path, or an open `HDF5.File`/`HDF5.Group` — e.g. `create_group(file, "barrier/variant")` — to store several results in one file). Scalar fields (`A`, `k_min`, `k_nyq`) become HDF5 attributes; everything else is a dataset. |
 | `NonGaussian` | `skewness_integral_I`, `reduced_skewness_s3`, `s3_deriv_dlnsig`, `ratio_lv`, `ratio_mvj`, `ratio_grossi`; `make_fnl_tanh`, `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; `skewness_integrals_running`, `reduced_skewness_s3_running`, `s3_deriv_dlnsig_running`, `ratio_lv_running`, `ratio_mvj_running`, `ratio_grossi_running` | Constant-fNL functions (Phase 3) and running-F(k) variants (Phase 4/5). `make_fnl_tanh(fnl_max, fnl0, cosmo)` returns a closure for the Baldi tanh model. `make_fnl_step/powerlaw/gaussian` are Phase 5 F(k) constructors. Running integrals: `2(I_A+2*I_B)/σ^4`; agree with constant-fNL result to ~5% on a finite k-grid. |
+| `ICs` | `ng_whitenoise`, `write_ginnungagap_wn` | PNG initial condition generation for N-body codes; see ICs section below. |
 
 ### Key Physics Conventions
 
@@ -227,3 +241,39 @@ result = compute_frmf(N, L, z, cosmo; to_device=CuArray)
 **CUDA/AMDGPU are not in Project.toml** — they are loaded by the user. Adding them via `Pkg.add` would make them hard dependencies (requiring GPU hardware on every machine). Instead, install them in your global Julia environment once and load before calling `compute_frmf`.
 
 **Approximate VRAM**: N=256 ~230 MB, N=512 ~1.85 GB, N=1024 ~15 GB.
+
+### Simulation Halo Catalogs (Rockstar `.list` format)
+
+N-body runs seeded from `scripts/make_ics.jl` are halo-found with Rockstar; catalogs live in
+`results/simulations/out_<case>/out_id_<snap>.list` (gitignored, not checked in). For the
+current runs, **`out_id_12.list` is the z=0 snapshot**; this snapshot-index-to-redshift mapping
+is specific to how each run was configured and should be reconfirmed (not assumed) if new runs
+are added with a different number of output snapshots.
+
+**Format**: ASCII, whitespace-delimited, one halo per line. Comment lines start with `#`;
+the first line is the column-name header (also `#`-prefixed). ~15 header lines precede the
+data, including box size and particle mass — **always parse these from the file, don't
+hardcode**, since they differ per run (e.g. Stahl-style runs: 500 h⁻¹Mpc/512³; Baldi-style
+runs: 100 h⁻¹Mpc/512³).
+
+Key columns (1-indexed, from the header row):
+- **`Mvir_all`** (column 20): halo mass in M⊙/h — **use this column for the mass function**,
+  not `Mvir` (column 3). Both are the same convention as FRMF's h⁻¹M⊙ (no conversion needed),
+  but `Mvir_all` gives better precision (`Mvir` applies a stricter spherical-overdensity cut
+  that discards unbound/substructure mass at the virial radius; `Mvir_all` retains it).
+- **`PID`** (column 42, last column): `-1` marks an isolated/host halo; any other value is
+  the ID of the host halo it is a subhalo of. Filter `PID == -1` to get distinct halos
+  (avoids double-counting subhalos as separate objects in the mass function).
+- **`Np`** (column 8): explicitly documented in the file's own header as "an internal
+  debugging quantity" — **do not** use it for a particle-count/resolution cut. If a
+  resolution cut is needed, use `Mvir_all / particle_mass` instead (particle mass from the
+  header comment line).
+
+**Building a mass function from a catalog**: bin `Mvir_all` (filtered to `PID==-1`) into
+log-uniform mass bins and divide by box volume and bin width in ln M:
+`n(M) = counts_in_bin / (V * dlnM)`, `V = L³` with `L` from the header. To compare directly
+against a `compute_frmf` run, use the same log-uniform grid `compute_frmf` builds internally
+(`R` from `3*cell_size` to `L/4`, `mass_from_R.(R_arr, cosmo)`) as the bin centers, so
+simulation and FRMF points line up on the same M grid and ratios can be taken bin-by-bin.
+See `notebooks/Compare_Simulations.ipynb` for the reference implementation
+(`read_rockstar_isolated_mvir`, `read_rockstar_boxsize`, `binned_mass_function`).

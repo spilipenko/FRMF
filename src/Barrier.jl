@@ -117,7 +117,7 @@ end
 # ─── DeformationBarrier ──────────────────────────────────────────────────────
 
 """
-    DeformationBarrier()
+    DeformationBarrier(factor=1.0)
 
 Per-cell ellipsoidal collapse threshold from the local deformation tensor
 eigenvalues (Sandvik et al. 2006; Maggiore & Riotto 2010 Paper II eq. 15)
@@ -127,10 +127,14 @@ At each R step, computes six irffts for Ψ_αβ(x) = IFFT[(kα kβ/k²) δ̂_R(k
 solves the 3×3 eigenvalue problem per cell, and applies the asphericity formula:
   δ_ell = δ_c [1 + 0.2809(λ₂-λ₁)^1.3557 + 0.070(2λ₃-λ₂-λ₁)^1.41205]
 
-where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues. Always CPU-only (tensor
-computation cannot efficiently run on GPU due to per-cell eigenvalue solve).
+where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues and δ_c = 1.686 * `factor`.
+`factor` (default 1.0, the unmodified Sandvik threshold) is passed through to
+`compute_delta_ell!` on every step; pass e.g. `DeformationBarrier(0.84)` to test a
+rescaled threshold. Always CPU-only (tensor computation cannot efficiently run on
+GPU due to per-cell eigenvalue solve).
 """
 mutable struct DeformationBarrier <: AbstractBarrier
+    factor::Float64
     kx_3d::Array{Float32,3}
     ky_3d::Array{Float32,3}
     kz_3d::Array{Float32,3}
@@ -146,14 +150,14 @@ mutable struct DeformationBarrier <: AbstractBarrier
     dell_arr::Array{Float32,3}
     tensor_plan
 
-    function DeformationBarrier()
+    function DeformationBarrier(factor::Float64=1.0)
         z  = Array{Float32}(undef, 0, 0, 0)
         zh = Array{ComplexF32}(undef, 0, 0, 0)
-        new(z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
+        new(factor, z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
     end
 end
 
-barrier_name(::DeformationBarrier) = "deformation"
+barrier_name(b::DeformationBarrier) = "deformation(factor=$(b.factor))"
 
 function setup!(b::DeformationBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64})
     k_mag, b.kx_3d, b.ky_3d, b.kz_3d = make_k_grids(N, L)
@@ -190,7 +194,7 @@ function compute_step!(b::DeformationBarrier, field_cpu, k_cpu, norm, i, sigma_a
         psi_out .*= norm
     end
     compute_delta_ell!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
-                        b.psi_xy, b.psi_xz, b.psi_yz)
+                        b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
     return b.dell_arr
 end
 

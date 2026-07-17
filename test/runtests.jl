@@ -497,25 +497,28 @@ end
     psi_yz = zeros(Float32, N_t, N_t, N_t)
     delta_ell = Array{Float32}(undef, N_t, N_t, N_t)
 
-    # Self-consistency: spherical region at δ_R = δ_c → δ_ell = δ_c
+    # Spherical limit (λ1=λ2=λ3): both asphericity corrections vanish, so δ_ell = δ_c
+    # regardless of the (arbitrary) common eigenvalue -- the formula only depends on shape.
     v_dc = Float32(1.686 / 3)
     psi_dc = fill(v_dc, N_t, N_t, N_t)
     compute_delta_ell!(delta_ell, psi_dc, psi_dc, psi_dc, psi_xy, psi_xz, psi_yz)
     @test all(delta_ell .≈ 1.686f0)
 
-    # Below-threshold: spherical at δ_R = 1 < δ_c → δ_ell < δ_c
     v1 = Float32(1.0 / 3)
     psi_1 = fill(v1, N_t, N_t, N_t)
     compute_delta_ell!(delta_ell, psi_1, psi_1, psi_1, psi_xy, psi_xz, psi_yz)
-    @test all(delta_ell .< 1.686f0)
+    @test all(delta_ell .≈ 1.686f0)
 
-    # δ_ell increases with larger eigenvalues (higher δ_R)
-    v2 = Float32(2.0 / 3)
-    psi_2 = fill(v2, N_t, N_t, N_t)
-    de1 = similar(delta_ell); de2 = similar(delta_ell)
-    compute_delta_ell!(de1, psi_1, psi_1, psi_1, psi_xy, psi_xz, psi_yz)
-    compute_delta_ell!(de2, psi_2, psi_2, psi_2, psi_xy, psi_xz, psi_yz)
-    @test all(de2 .> de1)
+    # Asphericity raises the threshold above δ_c (ellipsoidal collapse harder than spherical)
+    psi_xx = fill(Float32(0.4), N_t, N_t, N_t)
+    psi_yy = fill(Float32(0.3), N_t, N_t, N_t)
+    psi_zz = fill(Float32(0.2), N_t, N_t, N_t)
+    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz)
+    @test all(delta_ell .> 1.686f0)
+
+    # factor rescales Δc linearly (spherical case: δ_ell = 1.686*factor)
+    compute_delta_ell!(delta_ell, psi_dc, psi_dc, psi_dc, psi_xy, psi_xz, psi_yz; factor=0.84)
+    @test all(delta_ell .≈ 1.686f0 * 0.84f0)
 end
 
 @testset "barrier=:deformation" begin
@@ -559,7 +562,8 @@ end
     @test barrier_name(ConstantBarrier())      == "constant"
     @test barrier_name(STBarrier())            == "ST"
     @test barrier_name(DiffusingBarrier(0.41)) == "diffusing(D_B=0.41)"
-    @test barrier_name(DeformationBarrier())   == "deformation"
+    @test barrier_name(DeformationBarrier())   == "deformation(factor=1.0)"
+    @test barrier_name(DeformationBarrier(0.84)) == "deformation(factor=0.84)"
 end
 
 @testset "Phase 4: make_fnl_tanh" begin

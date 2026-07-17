@@ -4,6 +4,7 @@ using FFTW: plan_irfft, set_num_threads, MEASURE
 using LinearAlgebra: mul!
 using ProgressMeter: Progress, next!
 using Statistics: mean, std
+using HDF5: h5open, attributes, File, Group
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R, sigma_R_box
 using ..GrowthFactor: delta_c, growth_factor
@@ -13,7 +14,7 @@ using ..GridField: make_k_grid, generate_field, smooth_field_into!,
 using ..Barrier: AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier,
                   DeformationBarrier, setup!, reset!, compute_step!, barrier_name
 
-export mass_from_R, R_from_mass, compute_frmf
+export mass_from_R, R_from_mass, compute_frmf, save_frmf_result, load_frmf_result
 
 # CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
 _make_irfft_plan(w::Array{ComplexF32}, N) = plan_irfft(w, N; flags=MEASURE)
@@ -174,6 +175,13 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     k_cpu, _ = make_k_grid(N, L)
     k_dev    = to_device(k_cpu)
 
+    # work_hat/delta_R shape depends only on N and to_device, not on per-realization data,
+    # so build them (and the irfft plan) once and reuse across all realizations/pairs —
+    # avoids rebuilding a MEASURE-mode plan (expensive) on every realization.
+    work_hat   = similar(k_dev, ComplexF32, N÷2+1, N, N)
+    delta_R    = similar(k_dev, Float32, N, N, N)
+    irfft_plan = _make_irfft_plan(work_hat, N)
+
     # Resolve barrier (accepts AbstractBarrier objects or legacy symbols/tuples).
     # setup! allocates any scratch arrays the barrier needs; called once per run.
     resolved_barrier = _resolve_barrier(barrier)
@@ -197,10 +205,6 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         # Generator always runs on CPU; upload to device (identity = no-op on CPU).
         dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
         dh = to_device(dh_cpu)
-
-        work_hat   = similar(dh)
-        delta_R    = similar(dh, Float32, N, N, N)
-        irfft_plan = _make_irfft_plan(work_hat, N)
 
         if shoreline
             # Shoreline first-upcrossing: R large → small. Barrier type determines
@@ -365,5 +369,47 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 k_min=k_min_box, k_nyq=k_nyq)
     end
 end
+
+# A, k_min, k_nyq are the only fields that are always scalar (box/cosmology properties,
+# not z-dependent); every other field of the compute_frmf NamedTuple is an array (1-D for
+# scalar z, 1-D or 2-D for vector z -- see compute_frmf's docstring). Scalars are stored as
+# HDF5 attributes, everything else as datasets, so save/load round-trips without ambiguity.
+const _FRMF_SCALAR_FIELDS = (:A, :k_min, :k_nyq)
+
+"""
+    save_frmf_result(dest, result::NamedTuple)
+
+Write the full NamedTuple returned by `compute_frmf` to HDF5, one dataset per field
+(scalar fields as attributes). `dest` is either a file path (creates/overwrites the file)
+or an already-open `HDF5.File`/`HDF5.Group` (e.g. from `create_group`, to store several
+results side by side in one file).
+"""
+function save_frmf_result(dest::Union{File,Group}, result::NamedTuple)
+    for k in keys(result)
+        v = getfield(result, k)
+        if k in _FRMF_SCALAR_FIELDS
+            attributes(dest)[String(k)] = v
+        else
+            dest[String(k)] = v
+        end
+    end
+end
+
+save_frmf_result(path::String, result::NamedTuple) =
+    h5open(io -> save_frmf_result(io, result), path, "w")
+
+"""
+    load_frmf_result(src) -> NamedTuple
+
+Inverse of `save_frmf_result`. `src` is either a file path or an already-open
+`HDF5.File`/`HDF5.Group`.
+"""
+function load_frmf_result(src::Union{File,Group})
+    pairs = Pair{Symbol,Any}[Symbol(k) => read(src[k]) for k in keys(src)]
+    append!(pairs, Symbol(k) => read(attributes(src)[k]) for k in keys(attributes(src)))
+    return NamedTuple(pairs)
+end
+
+load_frmf_result(path::String) = h5open(load_frmf_result, path, "r")
 
 end # module
