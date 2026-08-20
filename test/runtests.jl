@@ -804,3 +804,88 @@ end
     end
     rm(fname)
 end
+
+@testset "Method P1: is_local_max26" begin
+    N = 8
+    delta_R = zeros(Float32, N, N, N)
+    delta_R .= 1.0f0
+    delta_R[4, 4, 4] = 5.0f0   # single peak, interior
+    @test is_local_max26(delta_R, 4, 4, 4, N)
+    @test !is_local_max26(delta_R, 3, 4, 4, N)   # neighbor of the peak: not a max
+    @test !is_local_max26(delta_R, 1, 1, 1, N)   # flat region: no strict max
+
+    # Periodic wraparound: peak at the grid corner must see wrapped neighbors
+    delta_R2 = zeros(Float32, N, N, N)
+    delta_R2 .= 1.0f0
+    delta_R2[1, 1, 1] = 5.0f0
+    @test is_local_max26(delta_R2, 1, 1, 1, N)
+    @test !is_local_max26(delta_R2, N, N, N, N)   # wrapped neighbor of the corner peak
+
+    # Two equal adjacent values: neither is a strict max (ties don't count)
+    delta_R3 = zeros(Float32, N, N, N)
+    delta_R3 .= 1.0f0
+    delta_R3[4, 4, 4] = 5.0f0
+    delta_R3[5, 4, 4] = 5.0f0
+    @test !is_local_max26(delta_R3, 4, 4, 4, N)
+    @test !is_local_max26(delta_R3, 5, 4, 4, N)
+end
+
+@testset "Method P1: bin_halo_catalog" begin
+    M_grid = exp10.(range(12.0, 14.0, length=5))   # log-uniform, 5 points
+    V = 1000.0
+
+    # Empty catalog: all bins zero (not NaN)
+    n_empty = bin_halo_catalog(Float64[], V, M_grid)
+    @test all(n_empty .== 0.0)
+    @test length(n_empty) == 5
+
+    # Masses placed exactly at grid centers land in their own bin
+    masses = fill(M_grid[3], 10)
+    n = bin_halo_catalog(masses, V, M_grid)
+    dlnM = log(M_grid[end] / M_grid[1]) / (length(M_grid) - 1)
+    @test n[3] ≈ 10 / (V * dlnM) rtol=1e-10
+    @test all(n[[1, 2, 4, 5]] .== 0.0)
+
+    # Out-of-range masses (below the first bin edge) are dropped, not misbinned
+    n_oor = bin_halo_catalog([M_grid[1] / 1e6], V, M_grid)
+    @test all(n_oor .== 0.0)
+end
+
+@testset "Method P1: compute_pp" begin
+    N, L = 32, 100.0
+
+    # Basic run: n >= 0, shapes correct, deterministic for a fixed seed
+    r1 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
+    @test length(r1.M) == 10
+    @test length(r1.n) == 10
+    @test all(r1.n .>= 0.0)
+    @test all(r1.n_std .== 0.0)   # Nreal=1 -> std undefined, stored as 0
+    @test r1.n_halos_mean >= 0.0
+    @test r1.f_min == 0.5
+    @test r1.dc ≈ delta_c(0.0, cosmo) rtol=1e-10
+
+    r1b = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
+    @test r1.n == r1b.n   # deterministic: same seed -> same catalog -> same binning
+
+    # Different seed changes the catalog
+    r2 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=7, Nreal=1, f_min=0.5)
+    @test r1.n != r2.n
+
+    # Nreal averaging: std present, mean over the 2-realization run need not match
+    # either individual realization exactly, but must stay a valid (non-negative) density.
+    r3 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=2, f_min=0.5)
+    @test all(r3.n .>= 0.0)
+    @test all(r3.n_std .>= 0.0)
+
+    # f_min sensitivity: a fully permissive threshold (f_min=0) never discards a
+    # candidate for insufficient overlap, so it can only accept more (or equal) halos
+    # than a stricter threshold on the same field.
+    r_permissive = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.0)
+    r_strict     = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.9)
+    @test r_permissive.n_halos_mean >= r_strict.n_halos_mean
+
+    # Higher z -> higher threshold -> harder to collapse -> fewer/no more halos
+    r_z0 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
+    r_z1 = compute_pp(N, L, 1.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
+    @test r_z1.n_halos_mean <= r_z0.n_halos_mean
+end

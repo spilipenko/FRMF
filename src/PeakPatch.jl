@@ -1,0 +1,285 @@
+module PeakPatch
+
+using FFTW: plan_irfft, set_num_threads, MEASURE
+using Statistics: mean, std
+using ProgressMeter: Progress, next!
+using ..Cosmology: CosmologyParams, rho_bar_m
+using ..PowerSpectrum: normalize_amplitude
+using ..GrowthFactor: delta_c
+using ..GridField: make_k_grid, generate_field, smooth_field_into!
+using ..MassFunction: mass_from_R, R_from_mass
+
+export compute_pp, is_local_max26, bin_halo_catalog
+
+"""
+    is_local_max26(delta_R, ix, iy, iz, N) -> Bool
+
+True if cell (ix,iy,iz) strictly exceeds all 26 nearest neighbors, with periodic
+wraparound (mod1). This is the grid-neighbor peak test of FRMF_project.md Section 3.5:
+IsPeak(x) = AND over the 3x3x3 stencil (minus center) of delta_R(x) > delta_R(x+d).
+Neighbors are compared using the raw field values regardless of any cell's claimed
+status. Reference implementation for testing; `compute_pp`'s inner loop uses an
+equivalent but faster form with precomputed periodic neighbor tables.
+"""
+function is_local_max26(delta_R::Array{Float32,3}, ix::Int, iy::Int, iz::Int, N::Int)
+    v = @inbounds delta_R[ix, iy, iz]
+    @inbounds for dz in -1:1, dy in -1:1, dx in -1:1
+        (dx == 0 && dy == 0 && dz == 0) && continue
+        jx = mod1(ix + dx, N); jy = mod1(iy + dy, N); jz = mod1(iz + dz, N)
+        delta_R[jx, jy, jz] >= v && return false
+    end
+    return true
+end
+
+# Same 26-neighbor test as is_local_max26, but takes precomputed periodic neighbor
+# indices (ixp,ixn,iyp,iyn,izp,izn) instead of calling mod1 per cell -- avoids ~3.5e9
+# mod1 calls per R step at N=512. Written as 26 explicit comparisons (rather than a
+# nested loop with early break) since Julia's multi-clause `for` loop break semantics
+# are easy to get wrong; this form is unambiguous and inlines well.
+@inline function _is_max_fast(delta_R::Array{Float32,3}, v::Float32,
+                               ix::Int, iy::Int, iz::Int,
+                               ixp::Int, ixn::Int, iyp::Int, iyn::Int, izp::Int, izn::Int)
+    @inbounds begin
+        delta_R[ixp, iyp, izp] >= v && return false
+        delta_R[ix,  iyp, izp] >= v && return false
+        delta_R[ixn, iyp, izp] >= v && return false
+        delta_R[ixp, iy,  izp] >= v && return false
+        delta_R[ix,  iy,  izp] >= v && return false
+        delta_R[ixn, iy,  izp] >= v && return false
+        delta_R[ixp, iyn, izp] >= v && return false
+        delta_R[ix,  iyn, izp] >= v && return false
+        delta_R[ixn, iyn, izp] >= v && return false
+        delta_R[ixp, iyp, iz ] >= v && return false
+        delta_R[ix,  iyp, iz ] >= v && return false
+        delta_R[ixn, iyp, iz ] >= v && return false
+        delta_R[ixp, iy,  iz ] >= v && return false
+        delta_R[ixn, iy,  iz ] >= v && return false
+        delta_R[ixp, iyn, iz ] >= v && return false
+        delta_R[ix,  iyn, iz ] >= v && return false
+        delta_R[ixn, iyn, iz ] >= v && return false
+        delta_R[ixp, iyp, izn] >= v && return false
+        delta_R[ix,  iyp, izn] >= v && return false
+        delta_R[ixn, iyp, izn] >= v && return false
+        delta_R[ixp, iy,  izn] >= v && return false
+        delta_R[ix,  iy,  izn] >= v && return false
+        delta_R[ixn, iy,  izn] >= v && return false
+        delta_R[ixp, iyn, izn] >= v && return false
+        delta_R[ix,  iyn, izn] >= v && return false
+        delta_R[ixn, iyn, izn] >= v && return false
+    end
+    return true
+end
+
+# Threaded candidate scan: unclaimed local maxima with delta_R > threshold.
+# Returns a Vector of (ix,iy,iz,value) sorted by value descending (step 3d ordering).
+function _collect_candidates(delta_R::Array{Float32,3}, claimed::Array{Bool,3},
+                              threshold::Float32, N::Int,
+                              prev::Vector{Int}, next::Vector{Int})
+    # threadid() ranges over all thread pools (default + interactive), not just
+    # nthreads(); size the per-thread buffer by maxthreadid() to avoid a BoundsError.
+    nbuf = isdefined(Threads, :maxthreadid) ? Threads.maxthreadid() : Threads.nthreads()
+    per_thread = [Tuple{Int,Int,Int,Float32}[] for _ in 1:nbuf]
+    Threads.@threads :static for iz in 1:N
+        buf = per_thread[Threads.threadid()]
+        izp, izn = prev[iz], next[iz]
+        @inbounds for iy in 1:N
+            iyp, iyn = prev[iy], next[iy]
+            for ix in 1:N
+                claimed[ix, iy, iz] && continue
+                v = delta_R[ix, iy, iz]
+                v <= threshold && continue
+                ixp, ixn = prev[ix], next[ix]
+                if _is_max_fast(delta_R, v, ix, iy, iz, ixp, ixn, iyp, iyn, izp, izn)
+                    push!(buf, (ix, iy, iz, v))
+                end
+            end
+        end
+    end
+    candidates = reduce(vcat, per_thread)
+    sort!(candidates, by = c -> -c[4])
+    return candidates
+end
+
+# Claim the spherical (Euclidean, periodic) patch of currently-unclaimed cells within
+# radius R of (cx,cy,cz). If the surviving fraction n_new/V_nominal is below f_min,
+# revert the claim (leaving `claimed` unchanged) and return (false, 0); otherwise keep
+# the claim and return (true, n_new). `newly` is a caller-provided scratch buffer
+# (emptied on entry, reused across candidates to avoid per-candidate allocation).
+function _claim_or_discard!(claimed::Array{Bool,3}, cx::Int, cy::Int, cz::Int,
+                             R::Float64, dx_cell::Float64, N::Int, V_nominal::Float64,
+                             f_min::Float64, newly::Vector{Int})
+    empty!(newly)
+    w  = ceil(Int, R / dx_cell)
+    R2 = R^2
+    strideY = N
+    strideZ = N * N
+    @inbounds for dzi in -w:w
+        zi = mod1(cz + dzi, N)
+        zdist2 = (dzi * dx_cell)^2
+        zdist2 > R2 && continue
+        for dyi in -w:w
+            yi = mod1(cy + dyi, N)
+            ydist2 = zdist2 + (dyi * dx_cell)^2
+            ydist2 > R2 && continue
+            for dxi in -w:w
+                xi = mod1(cx + dxi, N)
+                dist2 = ydist2 + (dxi * dx_cell)^2
+                dist2 > R2 && continue
+                if !claimed[xi, yi, zi]
+                    claimed[xi, yi, zi] = true
+                    push!(newly, xi + strideY * (yi - 1) + strideZ * (zi - 1))
+                end
+            end
+        end
+    end
+    n_new = length(newly)
+    if n_new / V_nominal < f_min
+        @inbounds for lin in newly
+            claimed[lin] = false
+        end
+        return false, 0
+    end
+    return true, n_new
+end
+
+"""
+    bin_halo_catalog(masses, V, M_grid) -> Vector{Float64}
+
+Differential mass function n(M) = dn/d ln M from a halo catalog (e.g. `compute_pp`'s
+per-realization mass list), binned onto the log-uniform `M_grid` (bin i is centered on
+`M_grid[i]`, with the same log-width as the grid spacing). `V` is the box volume
+[h^-3 Mpc^3]. Empty bins return 0.0 (not NaN): `compute_pp` averages this across
+realizations, and 0 is a legitimate per-realization density estimate for an empty bin.
+"""
+function bin_halo_catalog(masses::Vector{Float64}, V::Float64, M_grid::Vector{Float64})
+    n_bins = length(M_grid)
+    dlnM = log(M_grid[end] / M_grid[1]) / (n_bins - 1)
+    r = exp(dlnM / 2)
+    edges = Vector{Float64}(undef, n_bins + 1)
+    edges[1:n_bins] .= M_grid ./ r
+    edges[n_bins+1]  = M_grid[end] * r
+    counts = zeros(Int, n_bins)
+    for m in masses
+        i = searchsortedlast(edges, m)
+        1 <= i <= n_bins && (counts[i] += 1)
+    end
+    return counts ./ (V * dlnM)
+end
+
+"""
+    compute_pp(N, L, z, cosmo; n_R=30, seed=42, Nreal=1, generator=generate_field,
+               f_min=0.5, fftw_threads=1, show_progress=false, verbose=false) -> NamedTuple
+
+Method P1: peak-patch shoreline (FRMF_project.md Section 5.5, "Method P"). Unlike
+Methods A-E (compute_frmf), which assign a trajectory to every cell independently,
+Method P restricts halo-candidate identification to local density maxima and assigns
+each accepted peak its own spherical Lagrangian patch (Bond & Myers 1996). P1 uses the
+constant barrier delta_c(z) (no ellipsoidal-collapse or ESP-tau correction -- those are
+Method P2/P3, not yet implemented).
+
+Grid, R-range, and M-grid are identical to `compute_frmf`: N^3 cells, box side L
+(h^-1 Mpc), R from 3*cell_size to L/4, log-uniform (n_R points).
+
+Per realization: for each R from large to small, smooth the field, find unclaimed local
+maxima above threshold (26-neighbor test, Section 3.5), process them in descending
+density order, and claim a sphere of radius R of currently-unclaimed cells around each
+accepted peak (spherical exclusion, Section 3.5). If the claimed fraction of the nominal
+volume falls below `f_min`, the candidate is discarded (reverted) rather than recorded.
+Accepted patches contribute a halo of mass M = rho_bar_m * n_claimed * cell_volume (the
+*actual* claimed mass, not the nominal (4/3) pi rho_bar_m R^3) to a per-realization
+catalog, which is then binned onto the M-grid via `bin_halo_catalog`.
+
+Unlike `compute_frmf`, this is not a per-cell independent threshold test: the barrier
+result is a halo catalog (mass list), analogous to a halo-finder catalog, not a smooth
+exceedance-fraction curve to be finite-differenced. `n`/`n_std` are the realization
+mean/sample-std of the binned catalog density.
+
+No `shoreline`/`barrier`/`paired`/vector-`z`/GPU options (unlike `compute_frmf`) --
+P1 is a single, fixed algorithm; those extensions are deferred to P2/P3 and beyond.
+
+Returns NamedTuple: R, M (grid, same convention as compute_frmf), n, n_std (dn/dlnM
+[h^3 Mpc^-3] and its realization std), n_halos_mean (mean total catalog size per
+realization, for diagnostics), A, dc, f_min, k_min, k_nyq.
+"""
+function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
+                     n_R::Int=30, seed::Int=42, Nreal::Int=1,
+                     generator=generate_field,
+                     f_min::Float64=0.5,
+                     fftw_threads::Int=1,
+                     show_progress::Bool=false,
+                     verbose::Bool=false)
+
+    cell_size = L / N
+    R_min = 3.0 * cell_size
+    R_max = L / 4.0
+    @assert R_min < R_max "Box too small or grid too coarse for any valid smoothing scale"
+    R_arr = exp.(range(log(R_min), log(R_max), length=n_R))
+    M_arr = mass_from_R.(R_arr, Ref(cosmo))
+
+    A  = normalize_amplitude(cosmo)
+    dc = delta_c(z, cosmo)
+    dc_f32 = Float32(dc)
+    cell_volume = cell_size^3
+    rho_m = rho_bar_m(cosmo)
+
+    set_num_threads(fftw_threads)
+
+    k_cpu, _ = make_k_grid(N, L)
+    work_hat   = Array{ComplexF32}(undef, N÷2+1, N, N)
+    delta_R    = Array{Float32}(undef, N, N, N)
+    irfft_plan = plan_irfft(work_hat, N; flags=MEASURE)
+
+    claimed = Array{Bool}(undef, N, N, N)
+    prev = [i == 1 ? N : i - 1 for i in 1:N]
+    next = [i == N ? 1 : i + 1 for i in 1:N]
+    newly_buf = Int[]
+
+    n_per     = zeros(Float64, Nreal, n_R)
+    nhalo_per = zeros(Int, Nreal)
+
+    println("  Running Method P1 (peak-patch): N=$N, L=$L h-1 Mpc, Nreal=$Nreal (unpaired), " *
+            "z=$z, f_min=$f_min, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
+
+    prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
+
+    for r in 1:Nreal
+        dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
+        fill!(claimed, false)
+        masses = Float64[]
+
+        for i in n_R:-1:1
+            R = R_arr[i]
+            smooth_field_into!(delta_R, work_hat, dh_cpu, k_cpu, R, N, norm, irfft_plan)
+            candidates = _collect_candidates(delta_R, claimed, dc_f32, N, prev, next)
+            V_nominal  = (4π/3) * R^3 / cell_volume
+            n_accept   = 0
+            for (cx, cy, cz, _) in candidates
+                claimed[cx, cy, cz] && continue
+                accepted, n_new = _claim_or_discard!(claimed, cx, cy, cz, R, cell_size, N,
+                                                       V_nominal, f_min, newly_buf)
+                if accepted
+                    push!(masses, rho_m * n_new * cell_volume)
+                    n_accept += 1
+                end
+            end
+            if verbose
+                println("    R[$i]=$(round(R, digits=3)): $(length(candidates)) candidates, " *
+                         "$n_accept accepted")
+            end
+        end
+
+        n_per[r, :]  .= bin_halo_catalog(masses, L^3, M_arr)
+        nhalo_per[r]  = length(masses)
+        show_progress && next!(prog)
+    end
+
+    n_arr     = vec(mean(n_per, dims=1))
+    n_std_arr = Nreal > 1 ? vec(std(n_per; dims=1, corrected=true)) : zeros(Float64, n_R)
+
+    return (R=R_arr, M=M_arr, n=n_arr, n_std=n_std_arr,
+            n_halos_mean=mean(nhalo_per),
+            A=A, dc=dc, f_min=f_min,
+            k_min=2π/L, k_nyq=π*N/L)
+end
+
+end # module
