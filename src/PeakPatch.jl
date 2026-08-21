@@ -1,12 +1,12 @@
 module PeakPatch
 
-using FFTW: plan_irfft, set_num_threads, MEASURE
+using FFTW: set_num_threads
 using Statistics: mean, std
 using ProgressMeter: Progress, next!
 using ..Cosmology: CosmologyParams, rho_bar_m
 using ..PowerSpectrum: normalize_amplitude, sigma_R
 using ..GrowthFactor: delta_c, growth_factor
-using ..GridField: make_k_grid, generate_field, smooth_field_into!
+using ..GridField: make_k_grid, generate_field, smooth_field_into!, _make_irfft_plan
 using ..MassFunction: mass_from_R
 using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!, barrier_name
 
@@ -198,7 +198,7 @@ end
 
 """
     compute_pp(N, L, z, cosmo; n_R=30, seed=42, Nreal=1, generator=generate_field,
-               barrier=ConstantBarrier(), f_min=0.2, fftw_threads=1,
+               barrier=ConstantBarrier(), f_min=0.2, fftw_threads=1, to_device=identity,
                show_progress=false, verbose=false) -> NamedTuple
 
 Method P (peak-patch shoreline, FRMF_project.md Section 5.5). Unlike Methods A-E
@@ -236,8 +236,35 @@ spatially-uniform `Float32` or a per-cell `Array{Float32,3}`.
 `STBarrier()`/`DiffusingBarrier()` also work mechanically (spatially-uniform / per-cell
 dispatch covers them) but are not among the P1-P3 variants FRMF_project.md defines.
 
-No `shoreline`/`paired`/vector-`z`/GPU options (unlike `compute_frmf`) -- those
-extensions are deferred.
+**GPU** (`to_device`, e.g. `CuArray` after `using CUDA`): moves the field/k-grid and, for
+`ESPTauBarrier`/`DeformationBarrier`, the barrier's own tensor-computation scratch state
+onto device, so the smoothing IFFT and (for P2/P3) the six-FFT Psi_ij tensor + per-cell
+threshold reduction run entirely on GPU. The peak-scan and patch-claim are hand-written
+CPU `Array`-indexed loops (candidate sort, stateful sequential region-growing) and stay
+CPU-only regardless -- `delta_R` and the barrier's threshold are downloaded once per R
+step, right before those. `n_halos_mean` (total catalog size) matches the CPU path exactly
+at every N tested on an RTX 3050 (4 GB); the binned `n` array matches exactly for
+P1/P2, and for P3 at small N (e.g. N=32), but at larger N (e.g. N=128) can differ by
+<1% in one or two bins -- P3's per-cell eigenvalue solve runs Float32 on GPU vs Float64 on
+CPU (see `symmetric3x3_eigenvalues`'s docstring), so a borderline cell can occasionally
+land on the other side of the delta_ell threshold, nudging one halo's mass across a bin
+edge; not a correctness bug, same order of magnitude as the Float32-vs-Float64 validation
+bound. `scripts/benchmark_pp_gpu.jl` reports both n_halos_mean agreement and max per-bin
+relative difference. Measured speedup grows with N and with how much
+of the step budget the barrier's tensor computation dominates: P1 (no tensor computation)
+is CPU-faster at N<=256 and only pulls ahead at N=256 (1.5x) since the smoothing IFFT alone
+rarely amortizes transfer/launch overhead at modest N; P2/P3 (six extra FFTs + per-cell
+reduction per step) win from N=128 (P2 1.4x, P3 2.0x) up to N=256 (P2 1.9x, P3 4.7x). Not
+a universal win -- benchmark before relying on it (`scripts/benchmark_pp_gpu.jl`), and note
+VRAM sets the ceiling on N well before compute_frmf's own to_device estimates (6+ extra N^3
+Float32/ComplexF32 arrays for P2/P3's tensor state): the 4 GB RTX 3050 above ran P3 at
+N=384 (1.7x speedup, VRAM-pressured relative to N=256's 4.7x) but ran out of memory at
+N=512. A unified-memory AMD APU (Radeon 8060S/gfx1151, 124 GB shared RAM+VRAM) has no such
+ceiling and reaches N=512 directly: P1 2.1x, P2 4.2x, P3 5.4x (n_halos_mean matching exactly
+for P1/P2; P3 differed by 5 halos out of 42879, the same Float32-threshold-crossing effect
+described above, at a correspondingly larger absolute cell count).
+No `shoreline`/`paired`/vector-`z` options (unlike `compute_frmf`) -- those extensions are
+deferred.
 
 Returns NamedTuple: R, M (grid, same convention as compute_frmf), n, n_std (dn/dlnM
 [h^3 Mpc^-3] and its realization std), n_halos_mean (mean total catalog size per
@@ -249,6 +276,7 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                      barrier::AbstractBarrier=ConstantBarrier(),
                      f_min::Float64=0.2,
                      fftw_threads::Int=1,
+                     to_device=identity,
                      show_progress::Bool=false,
                      verbose::Bool=false)
 
@@ -268,42 +296,55 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     set_num_threads(fftw_threads)
 
+    # k_dev/work_hat/delta_R live on whatever device to_device targets; the barrier's own
+    # setup! (to_device=to_device below) allocates its scratch state to match, so
+    # smooth_field_into! and compute_step! both run entirely on-device when to_device is a
+    # GPU array constructor. The peak-scan/patch-claim below is inherently CPU-sequential
+    # (candidate sort, stateful region-growing), so delta_R/thr are downloaded once per R
+    # step, right before that -- everything upstream of the download is what benefits from
+    # to_device (the smoothing IFFT, and for P2/P3 the six-FFT tensor + per-cell reduction).
     k_cpu, _ = make_k_grid(N, L)
-    work_hat   = Array{ComplexF32}(undef, N÷2+1, N, N)
-    delta_R    = Array{Float32}(undef, N, N, N)
-    irfft_plan = plan_irfft(work_hat, N; flags=MEASURE)
+    k_dev    = to_device(k_cpu)
+    work_hat   = similar(k_dev, ComplexF32, N÷2+1, N, N)
+    delta_R    = similar(k_dev, Float32, N, N, N)
+    irfft_plan = _make_irfft_plan(work_hat, N)
 
     claimed = Array{Bool}(undef, N, N, N)
     prev = [i == 1 ? N : i - 1 for i in 1:N]
     next = [i == N ? 1 : i + 1 for i in 1:N]
     newly_buf = Int[]
 
-    setup!(barrier, N, L, sigma_arr)
+    setup!(barrier, N, L, sigma_arr; to_device=to_device)
 
     n_per     = zeros(Float64, Nreal, n_R)
     nhalo_per = zeros(Int, Nreal)
 
+    gpu_str = to_device === identity ? "cpu" : "gpu"
     println("  Running Method P (peak-patch/$(barrier_name(barrier))): N=$N, L=$L h-1 Mpc, " *
             "Nreal=$Nreal (unpaired), z=$z, f_min=$f_min, " *
-            "jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
+            "jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
     for r in 1:Nreal
         dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
+        dh_dev = to_device(dh_cpu)
         fill!(claimed, false)
         reset!(barrier, r, seed)
         masses = Float64[]
 
         for i in n_R:-1:1
             R = R_arr[i]
-            smooth_field_into!(delta_R, work_hat, dh_cpu, k_cpu, R, N, norm, irfft_plan)
-            thr = compute_step!(barrier, dh_cpu, k_cpu, norm, i, sigma_arr, R)
+            smooth_field_into!(delta_R, work_hat, dh_dev, k_dev, R, N, norm, irfft_plan)
+            thr = compute_step!(barrier, dh_dev, k_dev, norm, i, sigma_arr, R)
+            # Peak-scan/patch-claim are hand-written CPU Array loops; download once here.
+            delta_R_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
             candidates = if thr isa Float32
-                _collect_candidates(delta_R, claimed, thr * Dz_inv, N, prev, next)
+                _collect_candidates(delta_R_cpu, claimed, thr * Dz_inv, N, prev, next)
             else
-                thr .*= Dz_inv
-                _collect_candidates_barrier(delta_R, claimed, thr, N, prev, next)
+                thr_cpu = thr isa Array{Float32,3} ? thr : Array(thr)
+                thr_cpu .*= Dz_inv
+                _collect_candidates_barrier(delta_R_cpu, claimed, thr_cpu, N, prev, next)
             end
             V_nominal  = (4π/3) * R^3 / cell_volume
             n_accept   = 0

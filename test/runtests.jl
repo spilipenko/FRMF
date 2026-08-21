@@ -488,6 +488,72 @@ end
     λ1, λ2, λ3 = symmetric3x3_eigenvalues(2.0, 2.0, 2.0, 0.0, 0.0, 0.0)
     @test λ1 ≈ 2.0 rtol=1e-12
     @test λ3 ≈ 2.0 rtol=1e-12
+    # Generic (Float32) call stays in Float32 -- no silent promotion to Float64 from a bare
+    # literal (needed for the GPU broadcast path; see the Float32-vs-Float64 testset below).
+    λ1_32, λ2_32, λ3_32 = symmetric3x3_eigenvalues(1.0f0, 2.0f0, 3.0f0, 0.5f0, 0.3f0, 0.7f0)
+    @test λ1_32 isa Float32 && λ2_32 isa Float32 && λ3_32 isa Float32
+end
+
+@testset "symmetric3x3_eigenvalues: Float32 vs Float64" begin
+    # Validates that the GPU/Float32 broadcast path (compute_delta_ell!'s AbstractArray
+    # method) is not a precision regression relative to the CPU Float64 path, using
+    # realistic Psi_ij values from an actual field plus adversarial near-degenerate matrices
+    # (the regime where the Cardano acos(r) branch is most sensitive to roundoff). Bound
+    # (1e-3) is ~40x looser than the worst case measured over 30665 matrices during
+    # development (2.1e-5), leaving margin while still being a meaningful regression guard.
+    using Random: MersenneTwister
+
+    function delta_ell_ref(lam1, lam2, lam3, Δc)
+        oblate  = max(lam2 - lam1, zero(lam1))
+        prolate = max(2*lam3 - lam2 - lam1, zero(lam1))
+        return Δc * (1 + oftype(lam1,0.2809)*oblate^oftype(lam1,1.3557) +
+                          oftype(lam1,0.070)*prolate^oftype(lam1,1.41205))
+    end
+
+    N, L = 32, 100.0
+    A = normalize_amplitude(cosmo)
+    dh, norm, k_mag = generate_field(N, L, A, cosmo; seed=3)
+    k_mag2, kx3, ky3, kz3 = make_k_grids(N, L)
+    k_sq = k_mag2 .^ 2f0
+    psi_xx = Array{Float32}(undef, N, N, N)
+    psi_yy = similar(psi_xx); psi_zz = similar(psi_xx)
+    psi_xy = similar(psi_xx); psi_xz = similar(psi_xx); psi_yz = similar(psi_xx)
+    psi_hat  = Array{ComplexF32}(undef, N÷2+1, N, N)
+    work_hat = similar(psi_hat)
+    using FFTW: plan_irfft, MEASURE
+    plan = plan_irfft(psi_hat, N; flags=MEASURE)
+    compute_psi_tensor!(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz,
+                         work_hat, psi_hat, dh, k_mag, kx3, ky3, kz3, k_sq, 8.0, norm, plan)
+
+    mats = NTuple{6,Float64}[]
+    for i in 1:100:length(psi_xx)
+        push!(mats, (Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
+                      Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i])))
+    end
+
+    rng = MersenneTwister(7)
+    for _ in 1:500   # near-isotropic: tiny asphericity stresses the p<eps branch
+        base = randn(rng) * 0.5
+        eps = randn(rng) * 1e-6
+        push!(mats, (base + eps*randn(rng), base + eps*randn(rng), base + eps*randn(rng),
+                      eps*randn(rng), eps*randn(rng), eps*randn(rng)))
+    end
+    for _ in 1:500   # near-degenerate double root: stresses the acos(r) branch (r -> +/-1)
+        l1 = randn(rng); l2 = l1 + randn(rng)*1e-7; l3 = randn(rng)*3
+        push!(mats, (l1, l2, l3, randn(rng)*1e-8, randn(rng)*1e-8, randn(rng)*1e-8))
+    end
+
+    worst = 0.0
+    for (a11, a22, a33, a12, a13, a23) in mats
+        l1_64, l2_64, l3_64 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
+        l1_32, l2_32, l3_32 = symmetric3x3_eigenvalues(Float32(a11), Float32(a22), Float32(a33),
+                                                          Float32(a12), Float32(a13), Float32(a23))
+        d64 = delta_ell_ref(l1_64, l2_64, l3_64, 1.686)
+        d32 = delta_ell_ref(l1_32, l2_32, l3_32, 1.686f0)
+        relerr = abs(Float64(d32) - d64) / max(abs(d64), 1e-30)
+        worst = max(worst, relerr)
+    end
+    @test worst < 1e-3
 end
 
 @testset "compute_delta_ell!" begin
@@ -542,6 +608,21 @@ end
         de_serial[i] = Float32(Δc_s * (1.0 + 0.2809*ob^1.3557 + 0.070*pr^1.41205))
     end
     @test de_parallel == de_serial
+
+    # Near-degenerate guard: a matrix with two eigenvalues separated by less than roundoff
+    # can make symmetric3x3_eigenvalues return lambda2 very slightly < lambda1 (found via
+    # the Float32-vs-Float64 precision test), which would throw a DomainError on
+    # oblate^1.3557 without the max(...,0) clamp in compute_delta_ell!. Must not crash.
+    psi_deg_xx = fill(Float32(-0.7514633814131022), N_t, N_t, N_t)
+    psi_deg_yy = fill(Float32(-0.7514632885236213), N_t, N_t, N_t)
+    psi_deg_zz = fill(Float32(-3.75933211881118),    N_t, N_t, N_t)
+    psi_deg_xy = fill(Float32(8.736932156219995e-10), N_t, N_t, N_t)
+    psi_deg_xz = fill(Float32(-7.265496872576035e-9), N_t, N_t, N_t)
+    psi_deg_yz = fill(Float32(-5.25854278839471e-9),  N_t, N_t, N_t)
+    compute_delta_ell!(delta_ell, psi_deg_xx, psi_deg_yy, psi_deg_zz,
+                        psi_deg_xy, psi_deg_xz, psi_deg_yz)
+    @test all(isfinite, delta_ell)
+    @test all(delta_ell .>= 1.686f0)
 end
 
 @testset "barrier=:deformation" begin
@@ -1031,11 +1112,54 @@ end
     # P3: DeformationBarrier (reused verbatim from Method E -- no new barrier code)
     r3 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=DeformationBarrier())
     @test r3.barrier_name == "deformation(factor=1.0)"
+    @test length(r3.n) == 10
     @test all(r3.n .>= 0.0)
+    @test r3.n != r1.n   # different barrier -> different catalog
+
+    r3b = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=DeformationBarrier())
+    @test r3.n == r3b.n   # deterministic
+
+    # DeformationBarrier's factor kwarg (rescaled Sandvik threshold) passes through
+    r3_lo = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=DeformationBarrier(0.84))
+    @test r3_lo.barrier_name == "deformation(factor=0.84)"
+    @test r3_lo.n_halos_mean >= r3.n_halos_mean   # lower threshold -> more (or equal) halos
 
     # P2/P3 thresholds are >= P1's constant delta_c everywhere (tr[Psibar^2] >= 0 and the
     # Sandvik asphericity corrections are both >= 0), so on the same field they should
     # never accept more halos than P1.
     @test r2.n_halos_mean <= r1.n_halos_mean
     @test r3.n_halos_mean <= r1.n_halos_mean
+end
+
+@testset "compute_pp GPU (to_device=CuArray)" begin
+    # CUDA is not a project dependency (loaded from the user's global environment, per
+    # CLAUDE.md); skip gracefully on machines without a functional CUDA GPU rather than
+    # failing. On a CUDA machine this verifies compute_pp's to_device wiring end-to-end for
+    # P1/P2/P3: the GPU path (smoothing + barrier tensor computation on device, downloaded
+    # to CPU once per R step for the peak-scan/patch-claim) must reproduce the CPU path's
+    # total halo count exactly and the binned n(M) closely. Exact bitwise n-array agreement
+    # is NOT asserted here: P3's per-cell eigenvalue solve runs Float32 on GPU vs Float64 on
+    # CPU, so at some grid sizes a borderline cell can land on the other side of the
+    # delta_ell threshold and nudge one halo's mass across a bin edge (observed at N=128,
+    # <1% in one bin -- see compute_pp's docstring); n_halos_mean is the robust invariant.
+    cuda_ok = try
+        using CUDA
+        CUDA.functional()
+    catch
+        false
+    end
+    if !cuda_ok
+        @test_skip "CUDA not functional on this machine"
+    else
+        N, L = 32, 100.0
+        for barrier_ctor in (ConstantBarrier, ESPTauBarrier, DeformationBarrier)
+            r_cpu = compute_pp(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, f_min=0.2,
+                               barrier=barrier_ctor())
+            r_gpu = compute_pp(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, f_min=0.2,
+                               barrier=barrier_ctor(), to_device=CuArray)
+            @test r_cpu.n_halos_mean == r_gpu.n_halos_mean
+            reldiff = abs.(r_cpu.n .- r_gpu.n) ./ max.(r_cpu.n, 1e-30)
+            @test maximum(reldiff[r_cpu.n .> 0]; init=0.0) < 0.05
+        end
+    end
 end

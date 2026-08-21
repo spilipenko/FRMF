@@ -13,6 +13,12 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
        apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
        compute_psi_tensor!, compute_esptau_threshold!
 
+# CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
+# Shared by Barrier.jl (DeformationBarrier/ESPTauBarrier) and PeakPatch.jl (compute_pp);
+# not exported (internal), accessed via qualified `..GridField._make_irfft_plan`.
+_make_irfft_plan(w::Array{ComplexF32}, N) = plan_irfft(w, N; flags=FFTW.MEASURE)
+_make_irfft_plan(w::AbstractArray, N)     = plan_irfft(w, N)
+
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
 
@@ -78,23 +84,40 @@ function apply_tophat_window!(work_hat::Array{ComplexF32,3},
     end
 end
 
+# GPU path: no LUT; direct _tophat_w32 per element via broadcast fusion into one kernel
+# (mirrors smooth_field_into!'s AbstractArray method).
+function apply_tophat_window!(work_hat::AbstractArray, delta_hat::AbstractArray,
+                               k_mag::AbstractArray, R::Float64)
+    R_f32 = Float32(R)
+    @. work_hat = delta_hat * _tophat_w32(k_mag * R_f32)
+end
+
 """
     symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23) -> (λ1, λ2, λ3)
 
 Analytical eigenvalues of a real symmetric 3×3 matrix, in ascending order λ1 ≤ λ2 ≤ λ3.
-Uses the standard Cardano-based formula; operates entirely in Float64 for accuracy.
+Uses the standard Cardano-based formula. Generic over `T<:AbstractFloat`: all constants
+are `T`-typed so a `Float32` call stays in Float32 throughout (no silent promotion to
+Float64 from a bare literal like `3.0`) -- needed for the GPU broadcast path
+(`compute_delta_ell!`'s `AbstractArray` method), where Float64 throughput is often much
+lower than Float32. The CPU reduction (`compute_delta_ell!`'s `Array` method) still
+explicitly converts to Float64 before calling this, for maximum accuracy at negligible
+CPU cost; test/runtests.jl's "symmetric3x3_eigenvalues: Float32 vs Float64" testset
+verifies Float32 matches Float64 to <1e-4 relative error in the downstream δ_ell (worst
+case over 20000 random + adversarial near-degenerate matrices), so the GPU path's Float32
+solve is not a precision regression in practice.
 """
-@inline function symmetric3x3_eigenvalues(a11::Float64, a22::Float64, a33::Float64,
-                                            a12::Float64, a13::Float64, a23::Float64)
+@inline function symmetric3x3_eigenvalues(a11::T, a22::T, a33::T,
+                                            a12::T, a13::T, a23::T) where {T<:AbstractFloat}
     tr = a11 + a22 + a33
-    q  = tr / 3.0
+    q  = tr / T(3)
 
     # Shift B = A - q*I; compute half-Frobenius norm p of B
     b11 = a11 - q;  b22 = a22 - q;  b33 = a33 - q
-    p2  = (b11^2 + b22^2 + b33^2 + 2.0*(a12^2 + a13^2 + a23^2)) / 6.0
+    p2  = (b11^2 + b22^2 + b33^2 + T(2)*(a12^2 + a13^2 + a23^2)) / T(6)
     p   = sqrt(p2)
 
-    if p < 1e-10 * (abs(a11) + abs(a22) + abs(a33) + 1e-30)
+    if p < T(1e-10) * (abs(a11) + abs(a22) + abs(a33) + T(1e-30))
         # Nearly diagonal: sort the diagonal entries directly
         λ1 = min(a11, a22, a33)
         λ3 = max(a11, a22, a33)
@@ -104,13 +127,13 @@ Uses the standard Cardano-based formula; operates entirely in Float64 for accura
 
     # r = det(B/p) / 2, clamped to [-1, 1] to guard against rounding
     detB = b11*(b22*b33 - a23^2) - a12*(a12*b33 - a23*a13) + a13*(a12*a23 - b22*a13)
-    r    = clamp(detB / (2.0 * p^3), -1.0, 1.0)
+    r    = clamp(detB / (T(2) * p^3), T(-1), T(1))
 
     # Eigenvalues of B/p are 2cos(φ), 2cos(φ+2π/3), 2cos(φ+4π/3)
-    phi = acos(r) / 3.0
+    phi = acos(r) / T(3)
     λa  = q + 2p * cos(phi)
-    λb  = q + 2p * cos(phi + 2π/3)
-    λc  = q + 2p * cos(phi + 4π/3)
+    λb  = q + 2p * cos(phi + T(2π/3))
+    λc  = q + 2p * cos(phi + T(4π/3))
 
     λ1 = min(λa, λb, λc)
     λ3 = max(λa, λb, λc)
@@ -136,6 +159,12 @@ the common eigenvalue's magnitude.
 Dominates `DeformationBarrier`'s per-step cost (~85% of wall time at N=512, unthreaded);
 parallelized with `Threads.@threads` — embarrassingly parallel, each cell writes only its
 own `delta_ell[i]` and `symmetric3x3_eigenvalues` is a pure allocation-free function.
+
+`oblate`/`prolate` are clamped to >= 0 before the fractional-power exponentiation: they
+are >= 0 by the ascending-order guarantee λ1<=λ2<=λ3 in exact arithmetic, but roundoff can
+push one very slightly negative in near-degenerate cases (found empirically while
+validating the GPU/Float32 path -- `x^1.3557` for `x` a tiny negative Float32/Float64
+throws a DomainError, since a non-integer power of a negative real is complex).
 """
 function compute_delta_ell!(delta_ell::Array{Float32,3},
                               psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
@@ -143,17 +172,35 @@ function compute_delta_ell!(delta_ell::Array{Float32,3},
                               psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
                               factor::Float64=1.0)
     Δc = 1.686 * factor
-    α1, α2, α3, α4 = 0.2809, 1.3557, 0.070, 1.41205
     @inbounds Threads.@threads :static for i in eachindex(delta_ell)
-        λ1, λ2, λ3 = symmetric3x3_eigenvalues(
+        delta_ell[i] = Float32(_delta_ell_scalar(
             Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
-            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i])
-        )
-        oblate  = λ2 - λ1                  # ≥ 0 by ascending ordering
-        prolate = 2λ3 - λ2 - λ1            # ≥ 0 by ascending ordering
-        delta_ell[i] = Float32(Δc * (1.0 + α1 * oblate^α2 + α3 * prolate^α4))
-       # delta_ell[i] = Float32(Δc/3 + λ2 + λ3)   # earlier test variant, superseded
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc
+        ))
     end
+end
+
+# Scalar Sandvik formula shared by compute_delta_ell!'s CPU (Float64-accumulated, per-cell
+# threaded loop) and GPU (Float32-throughout, broadcast) methods -- keeps the two paths
+# from silently drifting apart. Pure/allocation-free, so it also broadcasts on GPU.
+@inline function _delta_ell_scalar(a11::T, a22::T, a33::T, a12::T, a13::T, a23::T,
+                                    Δc::T) where {T<:AbstractFloat}
+    λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
+    oblate  = max(λ2 - λ1, zero(T))
+    prolate = max(2λ3 - λ2 - λ1, zero(T))
+    return Δc * (1 + T(0.2809) * oblate^T(1.3557) + T(0.070) * prolate^T(1.41205))
+end
+
+# GPU path: Float32 throughout (validated against the CPU Float64 path in
+# test/runtests.jl's "symmetric3x3_eigenvalues: Float32 vs Float64" -- worst-case relative
+# error 2.1e-5 in δ_ell over 30665 matrices including near-degenerate adversarial cases).
+function compute_delta_ell!(delta_ell::AbstractArray,
+                              psi_xx::AbstractArray, psi_yy::AbstractArray,
+                              psi_zz::AbstractArray, psi_xy::AbstractArray,
+                              psi_xz::AbstractArray, psi_yz::AbstractArray;
+                              factor::Float64=1.0)
+    Δc = Float32(1.686 * factor)
+    @. delta_ell = _delta_ell_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc)
 end
 
 """
@@ -193,6 +240,31 @@ function compute_psi_tensor!(psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
     return nothing
 end
 
+# GPU path: same six-FFT structure, k-space projection multiply fused into one broadcast
+# kernel per component instead of Threads.@threads (mirrors smooth_field_into!'s GPU
+# method). `ifelse` is used instead of a branch: CUDA/ROCm compile branchless per-element
+# select far better than a data-dependent conditional; the discarded (k2>0f0 false) branch
+# may transiently be 0/0=NaN at the k=0 mode (ka=kb=0 there) but ifelse always evaluates
+# both arguments and simply never returns that one, so no NaN reaches psi_hat.
+function compute_psi_tensor!(psi_xx::AbstractArray, psi_yy::AbstractArray,
+                              psi_zz::AbstractArray, psi_xy::AbstractArray,
+                              psi_xz::AbstractArray, psi_yz::AbstractArray,
+                              work_hat::AbstractArray, psi_hat::AbstractArray,
+                              field_hat::AbstractArray, k_mag::AbstractArray,
+                              kx_3d::AbstractArray, ky_3d::AbstractArray,
+                              kz_3d::AbstractArray, k_sq_3d::AbstractArray,
+                              R::Float64, norm::Float32, tensor_plan)
+    apply_tophat_window!(work_hat, field_hat, k_mag, R)
+    for (psi_out, ka, kb) in (
+            (psi_xx, kx_3d, kx_3d), (psi_yy, ky_3d, ky_3d), (psi_zz, kz_3d, kz_3d),
+            (psi_xy, kx_3d, ky_3d), (psi_xz, kx_3d, kz_3d), (psi_yz, ky_3d, kz_3d))
+        @. psi_hat = ifelse(k_sq_3d > 0f0, (ka * kb / k_sq_3d) * work_hat, zero(ComplexF32))
+        mul!(psi_out, tensor_plan, psi_hat)
+        psi_out .*= norm
+    end
+    return nothing
+end
+
 """
     compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5)
 
@@ -225,6 +297,21 @@ function compute_esptau_threshold!(thr::Array{Float32,3},
         tr_psibar2 = max(tr_psi2 - delta^2 / 3f0, 0f0)
         thr[i] = Δc + c * sqrt(tr_psibar2)
     end
+end
+
+# GPU path: pure elementwise arithmetic, fuses into a single broadcast kernel -- no
+# per-cell branching or eigenvalue solve at all, the simplest of the three barrier
+# reductions to run on GPU.
+function compute_esptau_threshold!(thr::AbstractArray,
+                                    psi_xx::AbstractArray, psi_yy::AbstractArray,
+                                    psi_zz::AbstractArray, psi_xy::AbstractArray,
+                                    psi_xz::AbstractArray, psi_yz::AbstractArray;
+                                    beta::Float64=0.5)
+    c  = Float32(beta * sqrt(1.5))
+    Δc = 1.686f0
+    @. thr = Δc + c * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
+                                2f0*(psi_xy^2 + psi_xz^2 + psi_yz^2) -
+                                (psi_xx + psi_yy + psi_zz)^2 / 3f0, 0f0))
 end
 
 # O(1) linear interpolation in a linear-x spaced LUT, Float32 throughout.

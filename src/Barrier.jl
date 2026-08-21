@@ -1,9 +1,8 @@
 module Barrier
 
-using FFTW: plan_irfft, MEASURE
 using Random: MersenneTwister, randn!
 using ..GridField: compute_delta_ell!, st_barrier, make_k_grids,
-                     compute_psi_tensor!, compute_esptau_threshold!
+                     compute_psi_tensor!, compute_esptau_threshold!, _make_irfft_plan
 
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
        ESPTauBarrier
@@ -14,26 +13,35 @@ export setup!, reset!, compute_step!, barrier_name
 
 Abstract type for shoreline collapse barriers. All subtypes implement:
 
-  setup!(b, N, L, sigma_arr)
+  setup!(b, N, L, sigma_arr; to_device=identity)
     Allocate scratch arrays and precompute static data. Called once per
-    `compute_frmf` call, after `sigma_arr` is known.
+    `compute_frmf`/`compute_pp` call, after `sigma_arr` is known. `to_device` is the same
+    array constructor `compute_frmf`/`compute_pp` uses for the main field pipeline
+    (default `identity` = CPU); barriers with GPU-capable scratch state (`DeformationBarrier`,
+    `ESPTauBarrier`) allocate their arrays via it so `compute_step!` can run entirely on
+    device. Barriers with no such state (`ConstantBarrier`, `STBarrier`) or state that
+    doesn't benefit from GPU (`DiffusingBarrier`) accept and ignore the kwarg.
 
   reset!(b, r, seed)
     Reset mutable per-realization state (e.g. RNG, barrier array). Called at
     the start of each field pass inside `_shore_loop`.
 
-  compute_step!(b, field_cpu, k_cpu, norm, i, sigma_arr, R) -> Union{Float32, Array{Float32,3}}
+  compute_step!(b, field, k_mag, norm, i, sigma_arr, R) -> Union{Float32, AbstractArray{Float32,3}}
     Return the z=0 collapse threshold for the current R step:
       - Float32: spatially uniform threshold (applied as thr * Dz_inv per z)
-      - Array{Float32,3}: per-cell threshold (applied via shore_update_barrier! + Dz_inv)
-    The caller (compute_frmf) applies the 1/D(z) redshift factor separately.
+      - AbstractArray{Float32,3}: per-cell threshold (applied via shore_update_barrier! +
+        Dz_inv on CPU; `compute_pp` downloads it to CPU before the peak-scan/patch-claim
+        step, since that part is inherently CPU-sequential regardless of barrier device).
+        On the same device as `field`/`k_mag` when the barrier was `setup!` with a
+        matching `to_device` (`DeformationBarrier`/`ESPTauBarrier`); otherwise always CPU.
+    The caller (compute_frmf/compute_pp) applies the 1/D(z) redshift factor separately.
 
   barrier_name(b) -> String
     Human-readable label for logging.
 """
 abstract type AbstractBarrier end
 
-setup!(::AbstractBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}) = nothing
+setup!(::AbstractBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity) = nothing
 reset!(::AbstractBarrier, r::Int, seed::Int) = nothing
 barrier_name(::AbstractBarrier) = "unknown"
 
@@ -92,7 +100,10 @@ end
 
 barrier_name(b::DiffusingBarrier) = "diffusing(D_B=$(b.D_B))"
 
-function setup!(b::DiffusingBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64})
+function setup!(b::DiffusingBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity)
+    # to_device accepted for interface uniformity (compute_pp calls setup! the same way
+    # for every barrier) but ignored: the per-cell random walk is cheap (no FFT/eigenvalue
+    # solve) and stays CPU-only.
     b.arr   = fill(Float32(1.686), N, N, N)
     b.noise = Array{Float32}(undef, N, N, N)
 end
@@ -131,24 +142,32 @@ solves the 3×3 eigenvalue problem per cell, and applies the asphericity formula
 where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues and δ_c = 1.686 * `factor`.
 `factor` (default 1.0, the unmodified Sandvik threshold) is passed through to
 `compute_delta_ell!` on every step; pass e.g. `DeformationBarrier(0.84)` to test a
-rescaled threshold. Always CPU-only (tensor computation cannot efficiently run on
-GPU due to per-cell eigenvalue solve).
+rescaled threshold.
+
+GPU-capable: `setup!(b, N, L, sigma_arr; to_device=CuArray)` allocates this barrier's
+scratch arrays on device, so `compute_step!` runs the six-FFT tensor computation
+(`compute_psi_tensor!`) and the per-cell Sandvik reduction (`compute_delta_ell!`) entirely
+on GPU when `compute_pp`/`compute_frmf` pass a matching device field. The eigenvalue solve
+(`symmetric3x3_eigenvalues`) runs in Float32 on GPU rather than Float64 as on CPU; validated
+in test/runtests.jl ("symmetric3x3_eigenvalues: Float32 vs Float64") to a worst-case 2.1e-5
+relative error in δ_ell over 30665 realistic + adversarial (near-degenerate) matrices --
+not a precision concern in practice.
 """
 mutable struct DeformationBarrier <: AbstractBarrier
     factor::Float64
-    kx_3d::Array{Float32,3}
-    ky_3d::Array{Float32,3}
-    kz_3d::Array{Float32,3}
-    k_sq_3d::Array{Float32,3}
-    psi_xx::Array{Float32,3}
-    psi_yy::Array{Float32,3}
-    psi_zz::Array{Float32,3}
-    psi_xy::Array{Float32,3}
-    psi_xz::Array{Float32,3}
-    psi_yz::Array{Float32,3}
-    psi_hat::Array{ComplexF32,3}
-    work_hat::Array{ComplexF32,3}
-    dell_arr::Array{Float32,3}
+    kx_3d::AbstractArray{Float32,3}
+    ky_3d::AbstractArray{Float32,3}
+    kz_3d::AbstractArray{Float32,3}
+    k_sq_3d::AbstractArray{Float32,3}
+    psi_xx::AbstractArray{Float32,3}
+    psi_yy::AbstractArray{Float32,3}
+    psi_zz::AbstractArray{Float32,3}
+    psi_xy::AbstractArray{Float32,3}
+    psi_xz::AbstractArray{Float32,3}
+    psi_yz::AbstractArray{Float32,3}
+    psi_hat::AbstractArray{ComplexF32,3}
+    work_hat::AbstractArray{ComplexF32,3}
+    dell_arr::AbstractArray{Float32,3}
     tensor_plan
 
     function DeformationBarrier(factor::Float64=1.0)
@@ -160,19 +179,27 @@ end
 
 barrier_name(b::DeformationBarrier) = "deformation(factor=$(b.factor))"
 
-function setup!(b::DeformationBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64})
-    k_mag, b.kx_3d, b.ky_3d, b.kz_3d = make_k_grids(N, L)
-    b.k_sq_3d    = k_mag .^ 2f0
-    b.psi_xx     = Array{Float32}(undef, N, N, N)
-    b.psi_yy     = Array{Float32}(undef, N, N, N)
-    b.psi_zz     = Array{Float32}(undef, N, N, N)
-    b.psi_xy     = Array{Float32}(undef, N, N, N)
-    b.psi_xz     = Array{Float32}(undef, N, N, N)
-    b.psi_yz     = Array{Float32}(undef, N, N, N)
-    b.psi_hat    = Array{ComplexF32}(undef, N÷2+1, N, N)
-    b.work_hat   = Array{ComplexF32}(undef, N÷2+1, N, N)
-    b.dell_arr   = Array{Float32}(undef, N, N, N)
-    b.tensor_plan = plan_irfft(b.psi_hat, N; flags=MEASURE)
+function setup!(b::DeformationBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity)
+    k_mag, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
+    b.kx_3d      = to_device(kx_3d)   # one-time CPU->device copy of the (small) k-grids
+    b.ky_3d      = to_device(ky_3d)
+    b.kz_3d      = to_device(kz_3d)
+    b.k_sq_3d    = to_device(k_mag .^ 2f0)
+    # similar(b.kx_3d, ...) allocates directly on b.kx_3d's device -- avoids a throwaway
+    # N^3 CPU allocation for every scratch array (matters at N=512+: to_device(Array(undef,
+    # N,N,N)) would allocate ~537 MB on CPU just to immediately copy and discard it).
+    # b.kx_3d itself has the Fourier-space shape (N÷2+1,N,N); psi_*/dell_arr are
+    # real-space (N,N,N), so the shape must be given explicitly.
+    b.psi_xx     = similar(b.kx_3d, N, N, N)
+    b.psi_yy     = similar(b.kx_3d, N, N, N)
+    b.psi_zz     = similar(b.kx_3d, N, N, N)
+    b.psi_xy     = similar(b.kx_3d, N, N, N)
+    b.psi_xz     = similar(b.kx_3d, N, N, N)
+    b.psi_yz     = similar(b.kx_3d, N, N, N)
+    b.dell_arr   = similar(b.kx_3d, N, N, N)
+    b.psi_hat    = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.work_hat   = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.tensor_plan = _make_irfft_plan(b.psi_hat, N)
 end
 
 function compute_step!(b::DeformationBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R)
@@ -217,24 +244,28 @@ explicit sigma_0T/R dependence -- the "microscopic barrier" property required fo
 b_phi consistency relation (unlike moving barriers such as ST, which have explicit sigma_0
 dependence). `compute_esptau_threshold!` (GridField.jl) implements this directly.
 
-Shares the six-FFT Psi_ij computation with `DeformationBarrier` via `compute_psi_tensor!`;
-always CPU-only (same reason as `DeformationBarrier`: per-cell tensor reduction).
+Shares the six-FFT Psi_ij computation with `DeformationBarrier` via `compute_psi_tensor!`.
+
+GPU-capable: `setup!(b, N, L, sigma_arr; to_device=CuArray)` allocates this barrier's
+scratch arrays on device (same mechanism as `DeformationBarrier`) -- `compute_esptau_threshold!`
+is pure elementwise arithmetic (no eigenvalue solve), the simplest of the barrier
+reductions to run on GPU.
 """
 mutable struct ESPTauBarrier <: AbstractBarrier
     beta::Float64
-    kx_3d::Array{Float32,3}
-    ky_3d::Array{Float32,3}
-    kz_3d::Array{Float32,3}
-    k_sq_3d::Array{Float32,3}
-    psi_xx::Array{Float32,3}
-    psi_yy::Array{Float32,3}
-    psi_zz::Array{Float32,3}
-    psi_xy::Array{Float32,3}
-    psi_xz::Array{Float32,3}
-    psi_yz::Array{Float32,3}
-    psi_hat::Array{ComplexF32,3}
-    work_hat::Array{ComplexF32,3}
-    thr_arr::Array{Float32,3}
+    kx_3d::AbstractArray{Float32,3}
+    ky_3d::AbstractArray{Float32,3}
+    kz_3d::AbstractArray{Float32,3}
+    k_sq_3d::AbstractArray{Float32,3}
+    psi_xx::AbstractArray{Float32,3}
+    psi_yy::AbstractArray{Float32,3}
+    psi_zz::AbstractArray{Float32,3}
+    psi_xy::AbstractArray{Float32,3}
+    psi_xz::AbstractArray{Float32,3}
+    psi_yz::AbstractArray{Float32,3}
+    psi_hat::AbstractArray{ComplexF32,3}
+    work_hat::AbstractArray{ComplexF32,3}
+    thr_arr::AbstractArray{Float32,3}
     tensor_plan
 
     function ESPTauBarrier(beta::Float64=0.5)
@@ -246,19 +277,25 @@ end
 
 barrier_name(b::ESPTauBarrier) = "esptau(beta=$(b.beta))"
 
-function setup!(b::ESPTauBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64})
-    k_mag, b.kx_3d, b.ky_3d, b.kz_3d = make_k_grids(N, L)
-    b.k_sq_3d  = k_mag .^ 2f0
-    b.psi_xx   = Array{Float32}(undef, N, N, N)
-    b.psi_yy   = Array{Float32}(undef, N, N, N)
-    b.psi_zz   = Array{Float32}(undef, N, N, N)
-    b.psi_xy   = Array{Float32}(undef, N, N, N)
-    b.psi_xz   = Array{Float32}(undef, N, N, N)
-    b.psi_yz   = Array{Float32}(undef, N, N, N)
-    b.psi_hat  = Array{ComplexF32}(undef, N÷2+1, N, N)
-    b.work_hat = Array{ComplexF32}(undef, N÷2+1, N, N)
-    b.thr_arr  = Array{Float32}(undef, N, N, N)
-    b.tensor_plan = plan_irfft(b.psi_hat, N; flags=MEASURE)
+function setup!(b::ESPTauBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity)
+    k_mag, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
+    b.kx_3d    = to_device(kx_3d)
+    b.ky_3d    = to_device(ky_3d)
+    b.kz_3d    = to_device(kz_3d)
+    b.k_sq_3d  = to_device(k_mag .^ 2f0)
+    # similar(...) avoids a throwaway N^3 CPU allocation per scratch array -- see the
+    # matching comment in DeformationBarrier.setup!. b.kx_3d has the Fourier-space shape
+    # (N÷2+1,N,N); psi_*/thr_arr are real-space (N,N,N), so shape must be given explicitly.
+    b.psi_xx   = similar(b.kx_3d, N, N, N)
+    b.psi_yy   = similar(b.kx_3d, N, N, N)
+    b.psi_zz   = similar(b.kx_3d, N, N, N)
+    b.psi_xy   = similar(b.kx_3d, N, N, N)
+    b.psi_xz   = similar(b.kx_3d, N, N, N)
+    b.psi_yz   = similar(b.kx_3d, N, N, N)
+    b.thr_arr  = similar(b.kx_3d, N, N, N)
+    b.psi_hat  = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.work_hat = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.tensor_plan = _make_irfft_plan(b.psi_hat, N)
 end
 
 function compute_step!(b::ESPTauBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R)
