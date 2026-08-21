@@ -10,7 +10,8 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
        exceedance_fraction, generate_ng_field, generate_fk_field,
        measure_skewness, measure_rms,
        shore_update!, shore_update_barrier!, st_barrier,
-       apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!
+       apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
+       compute_psi_tensor!, compute_esptau_threshold!
 
 """
     make_k_grid(N, L) -> (k_mag, k_nyq)
@@ -152,6 +153,77 @@ function compute_delta_ell!(delta_ell::Array{Float32,3},
         prolate = 2λ3 - λ2 - λ1            # ≥ 0 by ascending ordering
         delta_ell[i] = Float32(Δc * (1.0 + α1 * oblate^α2 + α3 * prolate^α4))
        # delta_ell[i] = Float32(Δc/3 + λ2 + λ3)   # earlier test variant, superseded
+    end
+end
+
+"""
+    compute_psi_tensor!(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz,
+                         work_hat, psi_hat, field_hat, k_mag, kx_3d, ky_3d, kz_3d, k_sq_3d,
+                         R, norm, tensor_plan)
+
+Compute the six real-space deformation tensor components at smoothing scale R:
+  Psi_ab(x) = IFFT[(k_a k_b / k^2) delta_hat_R(k)] * norm,  delta_hat_R(k) = delta_hat(k) W(kR)
+k=0 mode is zero (guarded division by k_sq_3d). Shared by `DeformationBarrier` (Method E
+/ P3, Sandvik eigenvalue polynomial) and `ESPTauBarrier` (P2, trace-free quadratic
+invariant) -- both need the identical six-FFT tensor computation; only the downstream
+per-cell reduction of the six components differs.
+
+Caller must pre-allocate all six `psi_*` output arrays and the scratch buffers `work_hat`,
+`psi_hat` (shape N÷2+1 x N x N), plus `tensor_plan = plan_irfft(psi_hat, N; flags=MEASURE)`.
+"""
+function compute_psi_tensor!(psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
+                              psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
+                              psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3},
+                              work_hat::Array{ComplexF32,3}, psi_hat::Array{ComplexF32,3},
+                              field_hat::Array{ComplexF32,3}, k_mag::Array{Float32,3},
+                              kx_3d::Array{Float32,3}, ky_3d::Array{Float32,3},
+                              kz_3d::Array{Float32,3}, k_sq_3d::Array{Float32,3},
+                              R::Float64, norm::Float32, tensor_plan)
+    apply_tophat_window!(work_hat, field_hat, k_mag, R)
+    for (psi_out, ka, kb) in (
+            (psi_xx, kx_3d, kx_3d), (psi_yy, ky_3d, ky_3d), (psi_zz, kz_3d, kz_3d),
+            (psi_xy, kx_3d, ky_3d), (psi_xz, kx_3d, kz_3d), (psi_yz, ky_3d, kz_3d))
+        @inbounds Threads.@threads :static for ii in eachindex(psi_hat)
+            k2 = k_sq_3d[ii]
+            psi_hat[ii] = k2 > 0f0 ? (ka[ii] * kb[ii] / k2) * work_hat[ii] : zero(ComplexF32)
+        end
+        mul!(psi_out, tensor_plan, psi_hat)
+        psi_out .*= norm
+    end
+    return nothing
+end
+
+"""
+    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5)
+
+Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FRMF's
+gamma=0 simplification -- see FRMF_project.md Section 3.5 "ESPtau shear scalar" and
+`Barrier.ESPTauBarrier`'s docstring for the derivation):
+
+  B(x) = Delta_c + beta*sqrt(3/2) * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
+
+where Psibar_ij = Psi_ij - (delta/3) delta_ij is the traceless part of the deformation
+tensor and delta = psi_xx+psi_yy+psi_zz (trace identity, Section 3.4 -- no separate
+delta_R array needed). Delta_c = 1.686 is the fixed EdS constant (the caller applies the
+1/D(z) redshift scaling to the whole returned array, same convention as
+`compute_delta_ell!`/`DeformationBarrier`).
+
+tr[Psibar^2] is clamped to >= 0 before the sqrt to guard against floating-point
+round-off in the near-isotropic (spherical) limit, where it should be exactly zero.
+"""
+function compute_esptau_threshold!(thr::Array{Float32,3},
+                                    psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
+                                    psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
+                                    psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
+                                    beta::Float64=0.5)
+    c   = Float32(beta * sqrt(1.5))
+    Δc  = 1.686f0
+    @inbounds Threads.@threads :static for i in eachindex(thr)
+        delta   = psi_xx[i] + psi_yy[i] + psi_zz[i]
+        tr_psi2 = psi_xx[i]^2 + psi_yy[i]^2 + psi_zz[i]^2 +
+                  2f0 * (psi_xy[i]^2 + psi_xz[i]^2 + psi_yz[i]^2)
+        tr_psibar2 = max(tr_psi2 - delta^2 / 3f0, 0f0)
+        thr[i] = Δc + c * sqrt(tr_psibar2)
     end
 end
 

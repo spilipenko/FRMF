@@ -889,3 +889,153 @@ end
     r_z1 = compute_pp(N, L, 1.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
     @test r_z1.n_halos_mean <= r_z0.n_halos_mean
 end
+
+@testset "compute_psi_tensor!" begin
+    using FFTW: plan_irfft, MEASURE
+    N, L = 16, 100.0
+    A = normalize_amplitude(cosmo)
+    dh, norm, k_mag = generate_field(N, L, A, cosmo; seed=5)
+    k_mag2, kx3, ky3, kz3 = make_k_grids(N, L)
+    k_sq = k_mag2 .^ 2f0
+    psi_xx = Array{Float32}(undef, N, N, N)
+    psi_yy = similar(psi_xx); psi_zz = similar(psi_xx)
+    psi_xy = similar(psi_xx); psi_xz = similar(psi_xx); psi_yz = similar(psi_xx)
+    psi_hat  = Array{ComplexF32}(undef, N÷2+1, N, N)
+    work_hat = similar(psi_hat)
+    plan = plan_irfft(psi_hat, N; flags=MEASURE)
+    R = 8.0
+    compute_psi_tensor!(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz,
+                         work_hat, psi_hat, dh, k_mag, kx3, ky3, kz3, k_sq, R, norm, plan)
+
+    # Trace identity (Section 3.4): psi_xx+psi_yy+psi_zz == delta_R
+    delta_R = smooth_field(dh, k_mag, R, N, L)
+    @test maximum(abs.(psi_xx .+ psi_yy .+ psi_zz .- delta_R)) < 1f-3
+
+    # Matches DeformationBarrier's own (now shared) computation exactly
+    b = DeformationBarrier()
+    sigma_arr = [sigma_R(R, A, cosmo)]
+    setup!(b, N, L, sigma_arr)
+    compute_step!(b, dh, k_mag, norm, 1, sigma_arr, R)
+    @test b.psi_xx == psi_xx
+    @test b.psi_yy == psi_yy
+    @test b.psi_zz == psi_zz
+    @test b.psi_xy == psi_xy
+    @test b.psi_xz == psi_xz
+    @test b.psi_yz == psi_yz
+end
+
+@testset "compute_esptau_threshold!" begin
+    N_t = 4
+    zero_arr = zeros(Float32, N_t, N_t, N_t)
+    thr = Array{Float32}(undef, N_t, N_t, N_t)
+
+    # Spherical limit (psi_xx=psi_yy=psi_zz, off-diag=0): tr[Psibar^2]=0 -> thr=delta_c,
+    # independent of the common eigenvalue's magnitude.
+    v = fill(Float32(0.3), N_t, N_t, N_t)
+    compute_esptau_threshold!(thr, v, v, v, zero_arr, zero_arr, zero_arr)
+    @test all(thr .≈ 1.686f0)
+    v2 = fill(Float32(-1.2), N_t, N_t, N_t)
+    compute_esptau_threshold!(thr, v2, v2, v2, zero_arr, zero_arr, zero_arr)
+    @test all(thr .≈ 1.686f0)
+
+    # Asphericity raises the threshold above delta_c
+    psi_xx = fill(Float32(0.4), N_t, N_t, N_t)
+    psi_yy = fill(Float32(0.3), N_t, N_t, N_t)
+    psi_zz = fill(Float32(0.2), N_t, N_t, N_t)
+    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, zero_arr, zero_arr, zero_arr)
+    @test all(thr .> 1.686f0)
+
+    # beta rescales the excess (thr - delta_c) linearly
+    thr1 = copy(thr)
+    compute_esptau_threshold!(thr1, psi_xx, psi_yy, psi_zz, zero_arr, zero_arr, zero_arr; beta=1.0)
+    thr_half = copy(thr1)
+    compute_esptau_threshold!(thr_half, psi_xx, psi_yy, psi_zz, zero_arr, zero_arr, zero_arr; beta=0.5)
+    @test all((thr1 .- 1.686f0) ./ (thr_half .- 1.686f0) .≈ 2.0f0)
+end
+
+@testset "ESPTauBarrier: tau is chi(5)-distributed for Gaussian ICs" begin
+    # Verifies the tau normalization derived in Barrier.ESPTauBarrier's docstring:
+    # tau^2 = (15/2) tr[Psibar^2] / sigma_0T^2 should have E[tau^2] = 5 (chi(5): sum of
+    # 5 unit-variance squared Gaussians) for a Gaussian field, with no free parameters
+    # -- catches a normalization-constant error that the fixed spherical-limit tests above
+    # cannot catch (those are insensitive to any overall rescaling of tau).
+    using FFTW: plan_irfft, MEASURE
+    using Statistics: mean
+    N, L = 64, 100.0
+    A = normalize_amplitude(cosmo)
+    dh, norm, k_mag = generate_field(N, L, A, cosmo; seed=11)
+    k_mag2, kx3, ky3, kz3 = make_k_grids(N, L)
+    k_sq = k_mag2 .^ 2f0
+    psi_xx = Array{Float32}(undef, N, N, N)
+    psi_yy = similar(psi_xx); psi_zz = similar(psi_xx)
+    psi_xy = similar(psi_xx); psi_xz = similar(psi_xx); psi_yz = similar(psi_xx)
+    psi_hat  = Array{ComplexF32}(undef, N÷2+1, N, N)
+    work_hat = similar(psi_hat)
+    plan = plan_irfft(psi_hat, N; flags=MEASURE)
+    R = 8.0
+    compute_psi_tensor!(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz,
+                         work_hat, psi_hat, dh, k_mag, kx3, ky3, kz3, k_sq, R, norm, plan)
+
+    delta_R    = smooth_field(dh, k_mag, R, N, L)
+    sigma_meas = sqrt(sum(x -> Float64(x)^2, delta_R) / length(delta_R))
+
+    tr_psi2 = Float64.(psi_xx).^2 .+ Float64.(psi_yy).^2 .+ Float64.(psi_zz).^2 .+
+              2 .* (Float64.(psi_xy).^2 .+ Float64.(psi_xz).^2 .+ Float64.(psi_yz).^2)
+    trace      = Float64.(psi_xx) .+ Float64.(psi_yy) .+ Float64.(psi_zz)
+    tr_psibar2 = tr_psi2 .- trace .^ 2 ./ 3
+    tau2       = 7.5 .* tr_psibar2 ./ sigma_meas^2
+
+    @test all(tau2 .>= 0.0)
+    @test mean(tau2) ≈ 5.0 rtol=0.05
+end
+
+@testset "ESPTauBarrier in compute_frmf" begin
+    N, L = 32, 30.0
+    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
+    @test all(re.f .>= 0.0)
+    @test all(re.f .<= 1.0)
+    @test all(re.n .>= 0.0)
+    @test length(re.n) == 8
+    # Deterministic: same seed gives same result
+    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
+    @test re.f == re2.f
+    # Different from constant-barrier (shear-dependent threshold modifies the barrier)
+    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    @test re.f != rc.f
+    # Paired mode works
+    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                       barrier=ESPTauBarrier())
+    @test all(rep.f .>= 0.0)
+    @test all(rep.n .>= 0.0)
+
+    @test barrier_name(ESPTauBarrier())    == "esptau(beta=0.5)"
+    @test barrier_name(ESPTauBarrier(1.0)) == "esptau(beta=1.0)"
+end
+
+@testset "Method P2/P3: compute_pp with barrier kwarg" begin
+    N, L = 32, 100.0
+
+    r1 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2)
+    @test r1.barrier_name == "constant"
+
+    # P2: ESPTauBarrier
+    r2 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ESPTauBarrier())
+    @test r2.barrier_name == "esptau(beta=0.5)"
+    @test length(r2.n) == 10
+    @test all(r2.n .>= 0.0)
+    @test r2.n != r1.n   # different barrier -> different catalog
+
+    r2b = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ESPTauBarrier())
+    @test r2.n == r2b.n   # deterministic
+
+    # P3: DeformationBarrier (reused verbatim from Method E -- no new barrier code)
+    r3 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=DeformationBarrier())
+    @test r3.barrier_name == "deformation(factor=1.0)"
+    @test all(r3.n .>= 0.0)
+
+    # P2/P3 thresholds are >= P1's constant delta_c everywhere (tr[Psibar^2] >= 0 and the
+    # Sandvik asphericity corrections are both >= 0), so on the same field they should
+    # never accept more halos than P1.
+    @test r2.n_halos_mean <= r1.n_halos_mean
+    @test r3.n_halos_mean <= r1.n_halos_mean
+end

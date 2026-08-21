@@ -4,10 +4,11 @@ using FFTW: plan_irfft, set_num_threads, MEASURE
 using Statistics: mean, std
 using ProgressMeter: Progress, next!
 using ..Cosmology: CosmologyParams, rho_bar_m
-using ..PowerSpectrum: normalize_amplitude
-using ..GrowthFactor: delta_c
+using ..PowerSpectrum: normalize_amplitude, sigma_R
+using ..GrowthFactor: delta_c, growth_factor
 using ..GridField: make_k_grid, generate_field, smooth_field_into!
-using ..MassFunction: mass_from_R, R_from_mass
+using ..MassFunction: mass_from_R
+using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!, barrier_name
 
 export compute_pp, is_local_max26, bin_halo_catalog
 
@@ -100,6 +101,35 @@ function _collect_candidates(delta_R::Array{Float32,3}, claimed::Array{Bool,3},
     return candidates
 end
 
+# Same as _collect_candidates, but with a per-cell threshold array instead of a scalar
+# (mirrors the shore_update!/shore_update_barrier! split in GridField.jl) -- used for
+# P2/P3, where the barrier (ESPTauBarrier/DeformationBarrier) returns Array{Float32,3}.
+function _collect_candidates_barrier(delta_R::Array{Float32,3}, claimed::Array{Bool,3},
+                                      threshold::Array{Float32,3}, N::Int,
+                                      prev::Vector{Int}, next::Vector{Int})
+    nbuf = isdefined(Threads, :maxthreadid) ? Threads.maxthreadid() : Threads.nthreads()
+    per_thread = [Tuple{Int,Int,Int,Float32}[] for _ in 1:nbuf]
+    Threads.@threads :static for iz in 1:N
+        buf = per_thread[Threads.threadid()]
+        izp, izn = prev[iz], next[iz]
+        @inbounds for iy in 1:N
+            iyp, iyn = prev[iy], next[iy]
+            for ix in 1:N
+                claimed[ix, iy, iz] && continue
+                v = delta_R[ix, iy, iz]
+                v <= threshold[ix, iy, iz] && continue
+                ixp, ixn = prev[ix], next[ix]
+                if _is_max_fast(delta_R, v, ix, iy, iz, ixp, ixn, iyp, iyn, izp, izn)
+                    push!(buf, (ix, iy, iz, v))
+                end
+            end
+        end
+    end
+    candidates = reduce(vcat, per_thread)
+    sort!(candidates, by = c -> -c[4])
+    return candidates
+end
+
 # Claim the spherical (Euclidean, periodic) patch of currently-unclaimed cells within
 # radius R of (cx,cy,cz). If the surviving fraction n_new/V_nominal is below f_min,
 # revert the claim (leaving `claimed` unchanged) and return (false, 0); otherwise keep
@@ -168,43 +198,56 @@ end
 
 """
     compute_pp(N, L, z, cosmo; n_R=30, seed=42, Nreal=1, generator=generate_field,
-               f_min=0.5, fftw_threads=1, show_progress=false, verbose=false) -> NamedTuple
+               barrier=ConstantBarrier(), f_min=0.2, fftw_threads=1,
+               show_progress=false, verbose=false) -> NamedTuple
 
-Method P1: peak-patch shoreline (FRMF_project.md Section 5.5, "Method P"). Unlike
-Methods A-E (compute_frmf), which assign a trajectory to every cell independently,
-Method P restricts halo-candidate identification to local density maxima and assigns
-each accepted peak its own spherical Lagrangian patch (Bond & Myers 1996). P1 uses the
-constant barrier delta_c(z) (no ellipsoidal-collapse or ESP-tau correction -- those are
-Method P2/P3, not yet implemented).
+Method P (peak-patch shoreline, FRMF_project.md Section 5.5). Unlike Methods A-E
+(`compute_frmf`), which assign a trajectory to every cell independently, Method P
+restricts halo-candidate identification to local density maxima and assigns each
+accepted peak its own spherical Lagrangian patch (Bond & Myers 1996).
 
 Grid, R-range, and M-grid are identical to `compute_frmf`: N^3 cells, box side L
 (h^-1 Mpc), R from 3*cell_size to L/4, log-uniform (n_R points).
 
 Per realization: for each R from large to small, smooth the field, find unclaimed local
-maxima above threshold (26-neighbor test, Section 3.5), process them in descending
-density order, and claim a sphere of radius R of currently-unclaimed cells around each
-accepted peak (spherical exclusion, Section 3.5). If the claimed fraction of the nominal
-volume falls below `f_min`, the candidate is discarded (reverted) rather than recorded.
-Accepted patches contribute a halo of mass M = rho_bar_m * n_claimed * cell_volume (the
-*actual* claimed mass, not the nominal (4/3) pi rho_bar_m R^3) to a per-realization
-catalog, which is then binned onto the M-grid via `bin_halo_catalog`.
+maxima above the barrier threshold (26-neighbor test, Section 3.5), process them in
+descending density order, and claim a sphere of radius R of currently-unclaimed cells
+around each accepted peak (spherical exclusion, Section 3.5). If the claimed fraction of
+the nominal volume falls below `f_min`, the candidate is discarded (reverted) rather than
+recorded. Accepted patches contribute a halo of mass M = rho_bar_m * n_claimed *
+cell_volume (the *actual* claimed mass, not the nominal (4/3) pi rho_bar_m R^3) to a
+per-realization catalog, which is then binned onto the M-grid via `bin_halo_catalog`.
 
-Unlike `compute_frmf`, this is not a per-cell independent threshold test: the barrier
-result is a halo catalog (mass list), analogous to a halo-finder catalog, not a smooth
+Unlike `compute_frmf`, this is not a per-cell independent threshold test: the result is a
+halo catalog (mass list), analogous to a halo-finder catalog, not a smooth
 exceedance-fraction curve to be finite-differenced. `n`/`n_std` are the realization
 mean/sample-std of the binned catalog density.
 
-No `shoreline`/`barrier`/`paired`/vector-`z`/GPU options (unlike `compute_frmf`) --
-P1 is a single, fixed algorithm; those extensions are deferred to P2/P3 and beyond.
+**Barrier (variant selector)**: any `AbstractBarrier` from `Barrier.jl` works --
+`compute_pp` calls `setup!`/`reset!`/`compute_step!` exactly like `compute_frmf`'s
+shoreline loop, then dispatches the candidate scan on whether `compute_step!` returned a
+spatially-uniform `Float32` or a per-cell `Array{Float32,3}`.
+  - `ConstantBarrier()` (default): Method P1, plain delta_c(z).
+  - `ESPTauBarrier()`: Method P2, the trace-free shear invariant tau(x) (Castorina,
+    Paranjape, Hahn & Sheth 2016) -- single free parameter `beta`, no eigenvalue sort.
+  - `DeformationBarrier()`: Method P3, the Sandvik ellipsoidal threshold delta_ell(x)
+    (same barrier as Method E), evaluated only at candidate cells here instead of every
+    cell.
+`STBarrier()`/`DiffusingBarrier()` also work mechanically (spatially-uniform / per-cell
+dispatch covers them) but are not among the P1-P3 variants FRMF_project.md defines.
+
+No `shoreline`/`paired`/vector-`z`/GPU options (unlike `compute_frmf`) -- those
+extensions are deferred.
 
 Returns NamedTuple: R, M (grid, same convention as compute_frmf), n, n_std (dn/dlnM
 [h^3 Mpc^-3] and its realization std), n_halos_mean (mean total catalog size per
-realization, for diagnostics), A, dc, f_min, k_min, k_nyq.
+realization, for diagnostics), A, dc, f_min, barrier_name, k_min, k_nyq.
 """
 function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                      n_R::Int=30, seed::Int=42, Nreal::Int=1,
                      generator=generate_field,
-                     f_min::Float64=0.5,
+                     barrier::AbstractBarrier=ConstantBarrier(),
+                     f_min::Float64=0.2,
                      fftw_threads::Int=1,
                      show_progress::Bool=false,
                      verbose::Bool=false)
@@ -218,9 +261,10 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     A  = normalize_amplitude(cosmo)
     dc = delta_c(z, cosmo)
-    dc_f32 = Float32(dc)
+    Dz_inv = Float32(1.0 / growth_factor(z, cosmo))
     cell_volume = cell_size^3
     rho_m = rho_bar_m(cosmo)
+    sigma_arr = [sigma_R(R, A, cosmo) for R in R_arr]
 
     set_num_threads(fftw_threads)
 
@@ -234,23 +278,33 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     next = [i == N ? 1 : i + 1 for i in 1:N]
     newly_buf = Int[]
 
+    setup!(barrier, N, L, sigma_arr)
+
     n_per     = zeros(Float64, Nreal, n_R)
     nhalo_per = zeros(Int, Nreal)
 
-    println("  Running Method P1 (peak-patch): N=$N, L=$L h-1 Mpc, Nreal=$Nreal (unpaired), " *
-            "z=$z, f_min=$f_min, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
+    println("  Running Method P (peak-patch/$(barrier_name(barrier))): N=$N, L=$L h-1 Mpc, " *
+            "Nreal=$Nreal (unpaired), z=$z, f_min=$f_min, " *
+            "jl_threads=$(Threads.nthreads()), fftw=$fftw_threads")
 
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
     for r in 1:Nreal
         dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
         fill!(claimed, false)
+        reset!(barrier, r, seed)
         masses = Float64[]
 
         for i in n_R:-1:1
             R = R_arr[i]
             smooth_field_into!(delta_R, work_hat, dh_cpu, k_cpu, R, N, norm, irfft_plan)
-            candidates = _collect_candidates(delta_R, claimed, dc_f32, N, prev, next)
+            thr = compute_step!(barrier, dh_cpu, k_cpu, norm, i, sigma_arr, R)
+            candidates = if thr isa Float32
+                _collect_candidates(delta_R, claimed, thr * Dz_inv, N, prev, next)
+            else
+                thr .*= Dz_inv
+                _collect_candidates_barrier(delta_R, claimed, thr, N, prev, next)
+            end
             V_nominal  = (4π/3) * R^3 / cell_volume
             n_accept   = 0
             for (cx, cy, cz, _) in candidates
@@ -278,7 +332,7 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     return (R=R_arr, M=M_arr, n=n_arr, n_std=n_std_arr,
             n_halos_mean=mean(nhalo_per),
-            A=A, dc=dc, f_min=f_min,
+            A=A, dc=dc, f_min=f_min, barrier_name=barrier_name(barrier),
             k_min=2π/L, k_nyq=π*N/L)
 end
 

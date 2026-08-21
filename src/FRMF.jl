@@ -31,9 +31,10 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
        exceedance_fraction, generate_ng_field, generate_fk_field,
        measure_skewness, measure_rms,
        shore_update!, shore_update_barrier!, st_barrier,
-       apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!
+       apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
+       compute_psi_tensor!, compute_esptau_threshold!
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
-       setup!, reset!, compute_step!, barrier_name
+       ESPTauBarrier, setup!, reset!, compute_step!, barrier_name
 export mass_from_R, R_from_mass, compute_frmf, save_frmf_result, load_frmf_result
 export compute_pp, is_local_max26, bin_halo_catalog
 export ng_whitenoise, write_ginnungagap_wn

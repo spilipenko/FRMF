@@ -1,11 +1,12 @@
 module Barrier
 
 using FFTW: plan_irfft, MEASURE
-using LinearAlgebra: mul!
 using Random: MersenneTwister, randn!
-using ..GridField: apply_tophat_window!, compute_delta_ell!, st_barrier, make_k_grids
+using ..GridField: compute_delta_ell!, st_barrier, make_k_grids,
+                     compute_psi_tensor!, compute_esptau_threshold!
 
-export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier
+export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
+       ESPTauBarrier
 export setup!, reset!, compute_step!, barrier_name
 
 """
@@ -175,27 +176,98 @@ function setup!(b::DeformationBarrier, N::Int, L::Float64, sigma_arr::Vector{Flo
 end
 
 function compute_step!(b::DeformationBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R)
-    # Restore δ̂_R(k) into the barrier's own work_hat buffer (CPU-only).
-    apply_tophat_window!(b.work_hat, field_cpu, k_cpu, R)
-    # Compute each tensor component: Ψ_αβ = IFFT[(kα kβ / k²) δ̂_R] * norm
-    for (psi_out, ka, kb) in (
-            (b.psi_xx, b.kx_3d, b.kx_3d),
-            (b.psi_yy, b.ky_3d, b.ky_3d),
-            (b.psi_zz, b.kz_3d, b.kz_3d),
-            (b.psi_xy, b.kx_3d, b.ky_3d),
-            (b.psi_xz, b.kx_3d, b.kz_3d),
-            (b.psi_yz, b.ky_3d, b.kz_3d))
-        @inbounds Threads.@threads :static for ii in eachindex(b.psi_hat)
-            k2 = b.k_sq_3d[ii]
-            b.psi_hat[ii] = k2 > 0f0 ?
-                (ka[ii] * kb[ii] / k2) * b.work_hat[ii] : zero(ComplexF32)
-        end
-        mul!(psi_out, b.tensor_plan, b.psi_hat)
-        psi_out .*= norm
-    end
+    compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
+                         b.work_hat, b.psi_hat, field_cpu, k_cpu,
+                         b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
     compute_delta_ell!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
                         b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
     return b.dell_arr
+end
+
+# ─── ESPTauBarrier ───────────────────────────────────────────────────────────
+
+"""
+    ESPTauBarrier(beta=0.5)
+
+Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016) -- Method
+P2 (FRMF_project.md Section 3.5 "ESPtau shear scalar", Section 5.5 Method P). The
+literature formula is
+
+  B = delta_c + beta_tilde * sigma_0T * tau,   beta_tilde = beta * sqrt((1-gamma^2)/5)
+
+where tau is a rotationally-invariant scalar built from the traceless part of the tidal
+tensor Psi_ij, normalized so tau is chi(5)-distributed for a Gaussian field, and gamma is
+the cross-correlation between the (top-hat-filtered) tidal tensor and a second,
+Gaussian-filtered "shape tensor" used in the full peak-conditioned construction to
+subtract the part of the shear already implied by the peak's own curvature.
+
+FRMF's adopted P2 (per FRMF_project.md: "No eigenvalue decomposition is needed for P2 --
+only the trace of Psibar^2") does not compute that second shape tensor or its eigenbasis,
+which is equivalent to setting gamma=0: beta_tilde = beta/sqrt(5). With
+tau(x) = sqrt(15/2) * sqrt(tr[Psibar_ij(x)^2]) / sigma_0T (the normalization that makes
+tau chi(5)-distributed -- derived from ⟨tr[Psibar^2]⟩ = (2/3) sigma_0T^2 for a Gaussian
+field, itself following from the standard isotropic-Gaussian-field angular average
+⟨Psi_ij Psi_kl⟩ = (sigma_0T^2/15)(delta_ij delta_kl + delta_ik delta_jl + delta_il delta_jk)),
+sigma_0T cancels algebraically:
+
+  B - delta_c = beta_tilde * sigma_0T * tau = beta * sqrt(3/2) * sqrt(tr[Psibar^2])
+
+i.e. the threshold depends only on the physical (un-normalized) shear invariant, with no
+explicit sigma_0T/R dependence -- the "microscopic barrier" property required for the
+b_phi consistency relation (unlike moving barriers such as ST, which have explicit sigma_0
+dependence). `compute_esptau_threshold!` (GridField.jl) implements this directly.
+
+Shares the six-FFT Psi_ij computation with `DeformationBarrier` via `compute_psi_tensor!`;
+always CPU-only (same reason as `DeformationBarrier`: per-cell tensor reduction).
+"""
+mutable struct ESPTauBarrier <: AbstractBarrier
+    beta::Float64
+    kx_3d::Array{Float32,3}
+    ky_3d::Array{Float32,3}
+    kz_3d::Array{Float32,3}
+    k_sq_3d::Array{Float32,3}
+    psi_xx::Array{Float32,3}
+    psi_yy::Array{Float32,3}
+    psi_zz::Array{Float32,3}
+    psi_xy::Array{Float32,3}
+    psi_xz::Array{Float32,3}
+    psi_yz::Array{Float32,3}
+    psi_hat::Array{ComplexF32,3}
+    work_hat::Array{ComplexF32,3}
+    thr_arr::Array{Float32,3}
+    tensor_plan
+
+    function ESPTauBarrier(beta::Float64=0.5)
+        z  = Array{Float32}(undef, 0, 0, 0)
+        zh = Array{ComplexF32}(undef, 0, 0, 0)
+        new(beta, z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
+    end
+end
+
+barrier_name(b::ESPTauBarrier) = "esptau(beta=$(b.beta))"
+
+function setup!(b::ESPTauBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64})
+    k_mag, b.kx_3d, b.ky_3d, b.kz_3d = make_k_grids(N, L)
+    b.k_sq_3d  = k_mag .^ 2f0
+    b.psi_xx   = Array{Float32}(undef, N, N, N)
+    b.psi_yy   = Array{Float32}(undef, N, N, N)
+    b.psi_zz   = Array{Float32}(undef, N, N, N)
+    b.psi_xy   = Array{Float32}(undef, N, N, N)
+    b.psi_xz   = Array{Float32}(undef, N, N, N)
+    b.psi_yz   = Array{Float32}(undef, N, N, N)
+    b.psi_hat  = Array{ComplexF32}(undef, N÷2+1, N, N)
+    b.work_hat = Array{ComplexF32}(undef, N÷2+1, N, N)
+    b.thr_arr  = Array{Float32}(undef, N, N, N)
+    b.tensor_plan = plan_irfft(b.psi_hat, N; flags=MEASURE)
+end
+
+function compute_step!(b::ESPTauBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R)
+    compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
+                         b.work_hat, b.psi_hat, field_cpu, k_cpu,
+                         b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
+    compute_esptau_threshold!(b.thr_arr, b.psi_xx, b.psi_yy, b.psi_zz,
+                               b.psi_xy, b.psi_xz, b.psi_yz; beta=b.beta)
+    return b.thr_arr
 end
 
 end # module Barrier
