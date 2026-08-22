@@ -113,18 +113,25 @@ FRMF/
 │   ├── phase4-running-fnl.ipynb          # Phase 4: Baldi tanh model S3 and HMF ratio
 │   ├── phase5-running-fnl.ipynb          # Phase 5: step/powerlaw/Gaussian F(k) models
 │   ├── phase6-shoreline-convergence.ipynb # Phase 6: Method B vs PS, n_R convergence (N=512)
+│   ├── phaseP1-peak-patch.ipynb          # Method P1 (peak-patch, constant barrier) vs PS/SMT
 │   ├── validate_bm96_ode.ipynb           # BM96 ODE vs SMT eq.(3)/Sandvik: diff maps, cross-sections,
 │   │                                     #   EdS vs Planck2015 (Sec 12.6/12.7)
+│   ├── bm96_table_convention_comparison.ipynb # Focused BM96 ODE vs closed forms in the table's own
+│   │                                     #   (u,s) convention; the authoritative Sandvik/t_e2_fit accuracy metric
 │   ├── Compare_Stahl24.ipynb             # Comparison with Stahl et al. 2404.03244 simulations
-│   └── Compare_Simulations.ipynb         # FRMF vs Rockstar sim catalogs: Stahl/Baldi, all barriers
+│   ├── Compare_Simulations.ipynb         # FRMF vs Rockstar sim catalogs: Stahl/Baldi, all shoreline barriers
+│   └── Compare_Simulations_PP.ipynb      # FRMF vs Rockstar sim catalogs: Method P1-P4 peak-patch barriers
 ├── scripts/                              # Non-interactive runners for remote/HPC use
 │   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
 │   ├── benchmark.jl                      # Timing benchmark for N=256..2048
 │   ├── benchmark_pipeline.jl             # Per-step pipeline breakdown for a single realization
+│   ├── benchmark_pp_gpu.jl               # CPU vs GPU wall-time benchmark for compute_pp (Method P1/P2/P3);
+│   │                                     #   verifies GPU path reproduces CPU catalog exactly before timing
 │   ├── make_ics.jl                       # Ginnungagap white-noise ICs: Stahl et al. and Baldi et al. setups
 │   ├── build_collapse_table.jl           # One-time T(u,s) table precompute (Sec 3.6/5.5 Method E2)
 │   └── validate_bm96_ode.jl              # Sec 12.6 BM96 ODE solver validation report
-├── results/                              # Output files from scripts (gitignored except .gitkeep);
+├── results/                              # Output files from scripts (tracked in git, except
+│                                         #   results/simulations/ -- 10GB+ Rockstar catalogs, gitignored);
 │                                         #   collapse_table.h5 is the production T(u,s) table (Method E2)
 └── test/
     └── runtests.jl              # unit tests covering all submodules
@@ -230,7 +237,9 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 | 5B | Complete | Paired realizations (Angulo & Pontzen 2016): implemented in compute_frmf (`paired=true`); integrated into phase3 notebooks |
 | 4 | Complete | Running f_NL (Baldi et al. 2024 tanh model): `generate_fk_field`, `make_fnl_tanh`, running S3 integrals (I_A, I_B), `ratio_*_running`; notebook phase4-running-fnl.ipynb |
 | 5 | Complete | General running non-Gaussianity (arbitrary F(k)): `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; notebook phase5-running-fnl.ipynb |
-| 6 | In progress | Method B (shoreline) vs PS, n_R convergence: notebook phase6-shoreline-convergence.ipynb; barriers D-ST and D-diff implemented (`barrier=:ST` / `barrier=(:diffusing, D_B)`) |
+| 6 | Complete | Method B (shoreline) vs PS, n_R convergence: notebook phase6-shoreline-convergence.ipynb; barriers D-ST and D-diff implemented (`barrier=:ST` / `barrier=(:diffusing, D_B)`) |
+| Method E/E2 | Complete | Deformation-tensor (`DeformationBarrier`, Sandvik polynomial) and BM96 ODE-table (`ODETableBarrier`, `t_e2_fit`) shoreline barriers (§3.4/§3.6/§5.5); GPU-accelerated (CUDA/AMDGPU via `to_device`); production `T(u,s)` table built (`results/collapse_table.h5`, `scripts/build_collapse_table.jl`) and validated against the BM96 ODE (`notebooks/validate_bm96_ode.ipynb`, `notebooks/bm96_table_convention_comparison.ipynb`, §12.6/§12.7). Sandvik is close to unbiased for typical peaks (~2% mean error); `t_e2_fit` is more accurate still (~0.3% mean) — see §12.7 (corrected 2026-08-22: an earlier version of this comparison had a δc-normalization bug that inflated Sandvik's apparent error to a spurious "10-30%+ systematic overestimate") |
+| Method P (P1-P4) | P1-P3 complete; P4 implemented, sim validation pending | Peak-patch shoreline (`PeakPatch.jl`, `compute_pp`), restricting halo candidates to local density maxima (§5.5, §12.5); P1 (constant barrier), P2 (ESPτ), P3 (Sandvik) validated against Stahl/Baldi Rockstar catalogs (`notebooks/phaseP1-peak-patch.ipynb`, `notebooks/Compare_Simulations_PP.ipynb`, `results/peak_patch_p{1,2,3}_*.pdf`); P2/P3 GPU-accelerated (`scripts/benchmark_pp_gpu.jl`). P4 (`ODETableBarrier`) is implemented and unit-tested but has no simulation-comparison notebook/results yet — natural next step now that Method E2's table is validated (§12.6/§12.7) |
 
 ### GPU Acceleration
 
@@ -287,3 +296,39 @@ against a `compute_frmf` run, use the same log-uniform grid `compute_frmf` build
 simulation and FRMF points line up on the same M grid and ratios can be taken bin-by-bin.
 See `notebooks/Compare_Simulations.ipynb` for the reference implementation
 (`read_rockstar_isolated_mvir`, `read_rockstar_boxsize`, `binned_mass_function`).
+
+### Temporary Notes
+
+Scratch space for things worth writing down but not stable enough for the sections above.
+Prune entries here once they're either resolved or promoted into the relevant section.
+
+**Remote compute machine.** `ssh 192.168.1.14` (passwordless key auth already set up) —
+Fedora, hostname `fedora`, project copy at `~/work/FRMF`. 32 cores / 124 GiB unified memory,
+AMD GPU with ROCm (`AMDGPU.jl` v2.5.1 already installed in the *global* Julia environment,
+not the project — see "GPU Acceleration" above for why); Julia 1.12.6, faster than the local
+machine for both large-N CPU runs and anything GPU-accelerated (Method E/E2/P2/P3 barriers via
+`to_device=ROCArray`). Use it for heavy `compute_frmf`/`compute_pp` runs, N-body IC generation
+(`scripts/make_ics.jl`) and Rockstar halo-finding, and GPU benchmarking (`scripts/benchmark_pp_gpu.jl`).
+
+**Syncing the two copies.** The remote is *not* a git clone kept in sync by pushing/pulling —
+it's updated by `rsync` from the local machine's working tree, e.g.:
+```
+rsync -avz --progress \
+  --exclude='.git/' --exclude='.CondaPkg/' --exclude='.ipynb_checkpoints/' \
+  --exclude='.claude/' --exclude='results/simulations/' \
+  /path/to/local/FRMF/ 192.168.1.14:~/work/FRMF/
+```
+Both copies can independently accumulate **uncommitted** work (e.g. a Method P4 simulation
+run started remotely while the local copy is mid-edit on something else) — before rsyncing,
+diff/checksum anything that looks like it might have changed on both sides rather than
+assuming local is authoritative; `results/simulations/` (Rockstar output, 10GB+) only exists
+on the local machine's runs so far and should stay excluded from any sync in either direction
+unless a specific catalog is actually needed elsewhere. Do not include `--delete` — each
+machine can have its own local-only scratch/result files at any given time (e.g. an
+in-progress notebook or a benchmark output not yet copied back) that a mirrored delete
+would destroy. When a sync finds a file that differs on both ends (not just newer/older —
+genuinely different, uncommitted content), back up the side about to be overwritten first
+(e.g. into a `.rsync_backup_<date>/` folder) rather than clobbering it silently — this
+happened on 2026-08-22 with `validate_bm96_ode.ipynb`/`bm96_table_convention_comparison.ipynb`,
+both edited independently on local and remote the same day; the remote's pre-sync versions
+are backed up at `~/work/FRMF/.rsync_backup_20260822/` there.
