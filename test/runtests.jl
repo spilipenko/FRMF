@@ -1093,7 +1093,123 @@ end
     @test barrier_name(ESPTauBarrier(1.0)) == "esptau(beta=1.0)"
 end
 
-@testset "Method P2/P3: compute_pp with barrier kwarg" begin
+@testset "ODETableBarrier in compute_frmf (Method E2)" begin
+    N, L = 32, 30.0
+    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
+    @test all(re.f .>= 0.0)
+    @test all(re.f .<= 1.0)
+    @test all(re.n .>= 0.0)
+    @test length(re.n) == 8
+    # Deterministic: same seed gives same result
+    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
+    @test re.f == re2.f
+    # Different from constant-barrier and from Method E's Sandvik barrier (Sec 12.7:
+    # the two closed-form thresholds differ by a few percent even where Sandvik is most
+    # accurate, so the resulting fields differ)
+    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    @test re.f != rc.f
+    rd = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DeformationBarrier())
+    @test re.f != rd.f
+    # Paired mode works
+    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                       barrier=ODETableBarrier())
+    @test all(rep.f .>= 0.0)
+    @test all(rep.n .>= 0.0)
+
+    @test barrier_name(ODETableBarrier())     == "odetable(factor=1.0)"
+    @test barrier_name(ODETableBarrier(0.84)) == "odetable(factor=0.84)"
+end
+
+@testset "EllipsoidalCollapse: t_e2_fit accuracy" begin
+    # Spherical point: t_e2_fit(0,0) = 1 EXACTLY -- the fit is anchored to the
+    # spherically-renormalized table (T(0,0)=1 by construction, matching
+    # Delta_c=1.686 like every other FRMF barrier; see _T_E2_FIT_COEFFS's
+    # "Spherical renormalization" note), not fit/approximated at this point.
+    @test t_e2_fit(0.0, 0.0) == 1.0
+
+    # Spot-check against the true ODE at a few (u,s) points spanning the fitted
+    # domain (including points off the original 100x200 fitting grid), renormalizing
+    # bisect_delta_coll's raw output by the raw spherical value the same way
+    # build_collapse_table's normalize_spherical=true does -- t_e2_fit is fit to
+    # the NORMALIZED table, so comparing against the raw ODE output directly
+    # would be a convention mismatch, not a real accuracy check.
+    cosmo_pl = planck2015()
+    gs_pl = build_growth_spline(cosmo_pl)
+    delta_sph = bisect_delta_coll(0.0, 0.0, cosmo_pl, gs_pl; n_iter=16)
+    for (u, s) in [(0.02,0.02), (0.33,0.77), (0.95,2.05), (2.45,4.65), (3.85,7.55)]
+        Ttrue = bisect_delta_coll(u, s, cosmo_pl, gs_pl; n_iter=16) / delta_sph
+        Tfit = t_e2_fit(u, s)
+        @test abs(Tfit - Ttrue) / Ttrue < 0.02
+    end
+
+    # Monotonically increasing with both u and s (matches the true table's behavior).
+    @test t_e2_fit(1.0, 0.0) < t_e2_fit(2.0, 0.0) < t_e2_fit(3.0, 0.0)
+    @test t_e2_fit(0.0, 1.0) < t_e2_fit(0.0, 2.0) < t_e2_fit(0.0, 3.0)
+
+    # Negative-input clamping (near-degenerate roundoff guard, Sec 3.6): does not throw.
+    @test isfinite(t_e2_fit(-1e-8, -1e-8))
+end
+
+@testset "EllipsoidalCollapse: t_e2_fit_delta_cc" begin
+    # Fixed-shape self-consistent solve of t_e2_fit, mirroring smt_delta_cc/sandvik_delta_cc
+    # -- used for the notebook's apples-to-apples t_e2_fit-vs-ODE comparison.
+
+    # Spherical point: now matches SMT/Sandvik exactly (both are 1.686 at zero
+    # shape by construction) since t_e2_fit is spherically renormalized.
+    d_sph = t_e2_fit_delta_cc(0.0, 0.0)
+    @test isfinite(d_sph)
+    @test d_sph ≈ 1.686 rtol=1e-6
+    @test d_sph ≈ 1.686 * t_e2_fit(0.0, 0.0) rtol=1e-6
+
+    # Self-consistency: at the resolved x, (u,s) implied by (e_v,p_v,x) must satisfy
+    # t_e2_fit(u,s) == x exactly (this is what "solved self-consistently" means).
+    e_v, p_v = 0.3, 0.1
+    d = t_e2_fit_delta_cc(e_v, p_v)
+    x = d / 1.686
+    u = x*(e_v-p_v); s = x*(3e_v+p_v)
+    @test t_e2_fit(u, s) ≈ x rtol=1e-8
+
+    # Spurious-root regression test (real bug caught during notebook validation, not just
+    # a defensive check -- see conversation notes and this function's docstring). Before
+    # capping x_hi to the validated (u,s) domain, this exact (e_v,p_v) landed on a root at
+    # x~19.65 (s~39, ~5x past the validated s<=8) giving a physically absurd delta_cc~33 --
+    # the residual x - t_e2_fit(...) stays negative (correctly indicating "no finite trace
+    # collapses this shape" within the validated domain) all the way from x_lo to x~19.6,
+    # then crosses only due to uncontrolled extrapolation. Must now return NaN.
+    @test isnan(t_e2_fit_delta_cc(0.567, 0.312))
+    # And the resulting u,s at any candidate root must never exceed the validated domain
+    # (u_max=4, s_max=8 defaults) for ANY shape in a broader scan -- catches the same
+    # pathology at other (e_v,p_v) without hand-picking points.
+    for e in range(0.05, 1.0, length=15), p in range(-0.9, 0.9, length=15)
+        abs(p) > e && continue
+        d2 = t_e2_fit_delta_cc(e, p)
+        isfinite(d2) || continue
+        x2 = d2 / 1.686
+        @test x2*(e-p) <= 4.0 + 1e-9
+        @test x2*(3.0*e+p) <= 8.0 + 1e-9
+    end
+
+    # Coverage: converges over a meaningful fraction of the physical |p_v|<=e_v
+    # wedge (~24% measured with the spherically-renormalized coefficients and the
+    # domain-capped search -- see conversation notes; this is slightly LOWER than
+    # an earlier, uncapped measurement of ~26%, since some previously-"converging"
+    # points were actually the spurious-root bug above, not real convergence).
+    # Points that fail here genuinely need (u,s) beyond the fit's validated
+    # [0,4]x[0,8] domain to satisfy this shape self-consistently -- NaN here is a
+    # correct "not meaningfully evaluable," not a solver bug.
+    n_e, n_p = 31, 41
+    e_grid = range(1e-3, 1.0, length=n_e)
+    p_grid = range(-1.0, 1.0, length=n_p)
+    n_wedge = 0; n_ok = 0
+    for e in e_grid, p in p_grid
+        abs(p) > e && continue
+        n_wedge += 1
+        isfinite(t_e2_fit_delta_cc(e, p)) && (n_ok += 1)
+    end
+    @test n_ok / n_wedge > 0.15
+end
+
+@testset "Method P2/P3/P4: compute_pp with barrier kwarg" begin
     N, L = 32, 100.0
 
     r1 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2)
@@ -1129,6 +1245,30 @@ end
     # never accept more halos than P1.
     @test r2.n_halos_mean <= r1.n_halos_mean
     @test r3.n_halos_mean <= r1.n_halos_mean
+
+    # P4: ODETableBarrier (reuses Method E2's closed-form T(u,s) fit -- no new barrier code)
+    r4 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ODETableBarrier())
+    @test r4.barrier_name == "odetable(factor=1.0)"
+    @test length(r4.n) == 10
+    @test all(r4.n .>= 0.0)
+    @test r4.n != r1.n    # different barrier -> different catalog
+    # NOTE: no r4 != r3 assertion here. Since t_e2_fit was spherically
+    # renormalized (Sec 3.6) to agree with Sandvik exactly at zero asphericity
+    # (both -> Delta_c=1.686), the two barriers can legitimately coincide at
+    # this tiny N=32/10-halo test grid if the realized halos happen to be
+    # fairly round -- the general, non-coincidental difference between P4's
+    # fit and P3's Sandvik polynomial is already covered directly at the
+    # EllipsoidalCollapse level (see "t_e2_fit accuracy"/"t_e2_fit_delta_cc").
+
+    r4b = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ODETableBarrier())
+    @test r4.n == r4b.n   # deterministic
+
+    r4_lo = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ODETableBarrier(0.84))
+    @test r4_lo.barrier_name == "odetable(factor=0.84)"
+    @test r4_lo.n_halos_mean >= r4.n_halos_mean   # lower threshold -> more (or equal) halos
+    # NOTE: unlike P2/P3, P4's threshold is NOT guaranteed >= P1's constant delta_c
+    # everywhere -- T(u,s) < 1 near the spherical point (T(0,0)~0.95, the f_r=0.18
+    # freeze-out undershoot documented in Sec 12.6 item 1), so no r4<=r1 assertion here.
 end
 
 @testset "compute_pp GPU (to_device=CuArray)" begin
@@ -1152,7 +1292,7 @@ end
         @test_skip "CUDA not functional on this machine"
     else
         N, L = 32, 100.0
-        for barrier_ctor in (ConstantBarrier, ESPTauBarrier, DeformationBarrier)
+        for barrier_ctor in (ConstantBarrier, ESPTauBarrier, DeformationBarrier, ODETableBarrier)
             r_cpu = compute_pp(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, f_min=0.2,
                                barrier=barrier_ctor())
             r_gpu = compute_pp(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, f_min=0.2,
@@ -1162,4 +1302,75 @@ end
             @test maximum(reldiff[r_cpu.n .> 0]; init=0.0) < 0.05
         end
     end
+end
+
+@testset "EllipsoidalCollapse: b_i sum identity" begin
+    # FRMF_project.md Sec 3.6, Sec 12.6 item 5: sum_i b_i(a1,a2,a3) = 2 exactly,
+    # for any (a1,a2,a3) -- isolates the Carlson R_D evaluation from the ODE.
+    for (a1,a2,a3) in [(1.0,1.0,1.0), (1.0,0.8,0.5), (2.0,0.3,0.9),
+                       (0.2,0.2,0.9), (1.5,1.5,0.1), (0.05,3.0,0.7)]
+        s = b_axis(a1,a2,a3,1) + b_axis(a1,a2,a3,2) + b_axis(a1,a2,a3,3)
+        @test s ≈ 2.0 atol=1e-10
+    end
+end
+
+@testset "EllipsoidalCollapse: spherical calibration (Sec 12.6 item 1)" begin
+    # e_v=p_v=0, EdS background, small delta_i=0.04215 at z_start=40 (SMT's own
+    # test setup). BM96 (1996) Appendix A state DIRECTLY that f_r=0.18 gives a
+    # linear threshold of 1.61, not 1.69 ("a 5% rise in the virialization
+    # redshift") -- NOT sub-percent agreement with Delta_c=1.686 as an earlier
+    # version of FRMF_project.md Sec 12.6 item 1 incorrectly claimed (fixed).
+    # This test targets BM96's own quoted number, not the naive 1.686.
+    eds = eds_cosmology()
+    gs_eds = build_growth_spline(eds)
+    delta_cc = ellipsoid_delta_cc_ode(0.0, 0.0, eds, gs_eds; delta_i=0.04215, z_start=40.0)
+    @test isfinite(delta_cc)
+    @test delta_cc ≈ 1.61 rtol=1e-2
+end
+
+@testset "EllipsoidalCollapse: T(u,s) table sanity" begin
+    # build_collapse_table's default normalize_spherical=true divides by the
+    # table's own spherical value, so T(0,0)=1 exactly -- matching Delta_c=1.686
+    # like every other FRMF barrier (Sec 3.6 "Spherical renormalization").
+    u_grid = [0.0, 0.5, 1.0, 2.0]
+    s_grid = [0.0, 0.5, 1.0, 2.0]
+    T = build_collapse_table(u_grid, s_grid, cosmo; n_iter=16)
+    @test T[1,1] == 1.0
+    diag = [T[i,i] for i in 1:4]
+    @test issorted(diag)
+    @test all(isfinite, diag)
+
+    # normalize_spherical=false gives the raw table: delta_c=1.686 is ALREADY
+    # inside the collapsed region for the spherical point (BM96's ~5%
+    # freeze-out undershoot at f_r=0.18, see the spherical calibration test
+    # above) -- bisect_delta_coll's lower-bracket expansion (added after
+    # catching the bug where an unchecked delta_lo=delta_c silently returned
+    # exactly delta_c) finds the true threshold below it, so raw T(0,0) is
+    # expected around 0.90-0.97, not 1.0.
+    T_raw = build_collapse_table(u_grid, s_grid, cosmo; n_iter=16, normalize_spherical=false)
+    @test 0.85 < T_raw[1,1] < 0.99
+    @test T_raw[1,1] < T[1,1]   # raw undershoots the normalized (=1.0) value
+end
+
+@testset "EllipsoidalCollapse: shape_delta_coll" begin
+    # Fixed-shape counterpart to smt_delta_cc/sandvik_delta_cc (bisects the
+    # trace extrapolated to today at FIXED (e_v,p_v), unlike bisect_delta_coll
+    # which is parametrized by (u,s) and lets shape drift during the search).
+    eds = eds_cosmology()
+    gs_eds = build_growth_spline(eds)
+
+    # Spherical point should match the spherical calibration test (~1.61, not 1.686).
+    d_sph = shape_delta_coll(0.0, 0.0, eds, gs_eds)
+    @test isfinite(d_sph)
+    @test d_sph ≈ 1.61 rtol=2e-2
+
+    # Monotonically increasing with ellipticity at p_v=0.
+    evs = [0.0, 0.2, 0.4]
+    ds = [shape_delta_coll(ev, 0.0, eds, gs_eds) for ev in evs]
+    @test all(isfinite, ds)
+    @test issorted(ds)
+
+    # Genuine, amplitude-independent wall: no collapse for e_v well past ~0.6,
+    # even with a huge upper bracket (confirms it's not just delta_hi too small).
+    @test isinf(shape_delta_coll(1.0, 0.0, eds, gs_eds; delta_hi=100*1.686))
 end

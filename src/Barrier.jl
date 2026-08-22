@@ -1,11 +1,11 @@
 module Barrier
 
 using Random: MersenneTwister, randn!
-using ..GridField: compute_delta_ell!, st_barrier, make_k_grids,
+using ..GridField: compute_delta_ell!, compute_delta_ell_e2!, st_barrier, make_k_grids,
                      compute_psi_tensor!, compute_esptau_threshold!, _make_irfft_plan
 
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
-       ESPTauBarrier
+       ESPTauBarrier, ODETableBarrier
 export setup!, reset!, compute_step!, barrier_name
 
 """
@@ -208,6 +208,89 @@ function compute_step!(b::DeformationBarrier, field_cpu, k_cpu, norm, i, sigma_a
                          b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
     compute_delta_ell!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
                         b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
+    return b.dell_arr
+end
+
+# ─── ODETableBarrier ─────────────────────────────────────────────────────────
+
+"""
+    ODETableBarrier(factor=1.0)
+
+Per-cell ellipsoidal collapse threshold from the closed-form fit to the BM96
+ODE table `T(u,s)` (FRMF_project.md Sec 3.6, Sec 5.5 Method E2, Sec 12.7) --
+`EllipsoidalCollapse.t_e2_fit`, fitted to the spherically-renormalized
+production table (worst-case 1.25% error, exact at the spherical point; see
+`t_e2_fit`'s and `_T_E2_FIT_COEFFS`'s docstrings). Replaces `DeformationBarrier`'s
+Sandvik polynomial, which Sec 12.7 found less accurate against the same table
+(mean ~2%, max ~8% in the core, typical-peak region; essentially unbiased,
+not a systematic overestimate) than `t_e2_fit` (mean ~0.3%, max ~1.3%).
+
+At each R step, computes six irffts for Ψ_αβ(x) = IFFT[(kα kβ/k²) δ̂_R(k)]
+(identical to `DeformationBarrier` -- shares `compute_psi_tensor!`), solves
+the 3×3 eigenvalue problem per cell, and applies:
+  δ_ell = δ_c * T_fit(u, s),  u = (λ₂-λ₁)/δ_c,  s = (2λ₃-λ₂-λ₁)/δ_c
+
+where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues and δ_c = 1.686 * `factor`.
+`factor` (default 1.0) is forwarded to `compute_delta_ell_e2!` every step,
+matching `DeformationBarrier(factor)`'s convention.
+
+GPU-capable via the same mechanism as `DeformationBarrier`/`ESPTauBarrier`:
+`setup!(b, N, L, sigma_arr; to_device=CuArray)` allocates this barrier's
+scratch arrays on device, so `compute_step!` runs the six-FFT tensor
+computation and the per-cell `T_fit` reduction entirely on GPU.
+"""
+mutable struct ODETableBarrier <: AbstractBarrier
+    factor::Float64
+    kx_3d::AbstractArray{Float32,3}
+    ky_3d::AbstractArray{Float32,3}
+    kz_3d::AbstractArray{Float32,3}
+    k_sq_3d::AbstractArray{Float32,3}
+    psi_xx::AbstractArray{Float32,3}
+    psi_yy::AbstractArray{Float32,3}
+    psi_zz::AbstractArray{Float32,3}
+    psi_xy::AbstractArray{Float32,3}
+    psi_xz::AbstractArray{Float32,3}
+    psi_yz::AbstractArray{Float32,3}
+    psi_hat::AbstractArray{ComplexF32,3}
+    work_hat::AbstractArray{ComplexF32,3}
+    dell_arr::AbstractArray{Float32,3}
+    tensor_plan
+
+    function ODETableBarrier(factor::Float64=1.0)
+        z  = Array{Float32}(undef, 0, 0, 0)
+        zh = Array{ComplexF32}(undef, 0, 0, 0)
+        new(factor, z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
+    end
+end
+
+barrier_name(b::ODETableBarrier) = "odetable(factor=$(b.factor))"
+
+function setup!(b::ODETableBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity)
+    k_mag, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
+    b.kx_3d      = to_device(kx_3d)
+    b.ky_3d      = to_device(ky_3d)
+    b.kz_3d      = to_device(kz_3d)
+    b.k_sq_3d    = to_device(k_mag .^ 2f0)
+    # similar(...) avoids a throwaway N^3 CPU allocation per scratch array -- see the
+    # matching comment in DeformationBarrier.setup!.
+    b.psi_xx     = similar(b.kx_3d, N, N, N)
+    b.psi_yy     = similar(b.kx_3d, N, N, N)
+    b.psi_zz     = similar(b.kx_3d, N, N, N)
+    b.psi_xy     = similar(b.kx_3d, N, N, N)
+    b.psi_xz     = similar(b.kx_3d, N, N, N)
+    b.psi_yz     = similar(b.kx_3d, N, N, N)
+    b.dell_arr   = similar(b.kx_3d, N, N, N)
+    b.psi_hat    = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.work_hat   = similar(b.kx_3d, ComplexF32, N÷2+1, N, N)
+    b.tensor_plan = _make_irfft_plan(b.psi_hat, N)
+end
+
+function compute_step!(b::ODETableBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R)
+    compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
+                         b.work_hat, b.psi_hat, field_cpu, k_cpu,
+                         b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
+    compute_delta_ell_e2!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
+                           b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
     return b.dell_arr
 end
 

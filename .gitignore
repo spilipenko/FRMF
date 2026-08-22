@@ -12,5 +12,8 @@
 # Jupyter notebook checkpoints
 .ipynb_checkpoints/
 
+# N-body simulation output (Rockstar halo catalogs) -- large, regenerable
+/results/simulations/
+
 # OS
 .DS_Store

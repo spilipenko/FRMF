@@ -5,12 +5,14 @@ using LinearAlgebra: mul!
 using Random: MersenneTwister
 using LoopVectorization: @tturbo
 using ..PowerSpectrum: power_spectrum, tophat_window, poisson_kernel
+using ..EllipsoidalCollapse: _t_e2_fit_scalar
 
 export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_into!,
        exceedance_fraction, generate_ng_field, generate_fk_field,
        measure_skewness, measure_rms,
        shore_update!, shore_update_barrier!, st_barrier,
        apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
+       compute_delta_ell_e2!,
        compute_psi_tensor!, compute_esptau_threshold!
 
 # CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
@@ -201,6 +203,54 @@ function compute_delta_ell!(delta_ell::AbstractArray,
                               factor::Float64=1.0)
     Δc = Float32(1.686 * factor)
     @. delta_ell = _delta_ell_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc)
+end
+
+"""
+    compute_delta_ell_e2!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0)
+
+Method E2's per-cell ellipsoidal collapse threshold, using the closed-form
+fit `EllipsoidalCollapse.t_e2_fit` to the BM96 ODE table `T(u,s)` (Sec 3.6,
+Sec 12.7) in place of `compute_delta_ell!`'s Sandvik polynomial:
+
+  δ_ell = δ_c * T_fit(u, s),  u = (λ₂-λ₁)/δ_c,  s = (2λ₃-λ₂-λ₁)/δ_c
+
+with λ₁ ≤ λ₂ ≤ λ₃ the ascending eigenvalues of Ψ_ij(x) and δ_c = 1.686 *
+`factor`. Same structure as `compute_delta_ell!` (same six real-space tensor
+components, same `Threads.@threads`/broadcast CPU-GPU split) -- only the
+per-cell reduction differs, so `ODETableBarrier` (Method E2) otherwise
+mirrors `DeformationBarrier` (Method E) exactly.
+"""
+function compute_delta_ell_e2!(delta_ell::Array{Float32,3},
+                                 psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
+                                 psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
+                                 psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
+                                 factor::Float64=1.0)
+    Δc = 1.686 * factor
+    @inbounds Threads.@threads :static for i in eachindex(delta_ell)
+        delta_ell[i] = Float32(_delta_ell_e2_scalar(
+            Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc
+        ))
+    end
+end
+
+# Scalar T_fit-based reduction shared by compute_delta_ell_e2!'s CPU (Float64-accumulated)
+# and GPU (Float32-throughout) methods -- mirrors _delta_ell_scalar's structure exactly.
+@inline function _delta_ell_e2_scalar(a11::T, a22::T, a33::T, a12::T, a13::T, a23::T,
+                                       Δc::T) where {T<:AbstractFloat}
+    λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
+    u = (λ2 - λ1) / Δc
+    s = (2λ3 - λ2 - λ1) / Δc
+    return Δc * _t_e2_fit_scalar(u, s)
+end
+
+function compute_delta_ell_e2!(delta_ell::AbstractArray,
+                                 psi_xx::AbstractArray, psi_yy::AbstractArray,
+                                 psi_zz::AbstractArray, psi_xy::AbstractArray,
+                                 psi_xz::AbstractArray, psi_yz::AbstractArray;
+                                 factor::Float64=1.0)
+    Δc = Float32(1.686 * factor)
+    @. delta_ell = _delta_ell_e2_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc)
 end
 
 """

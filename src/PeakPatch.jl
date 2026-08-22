@@ -233,12 +233,16 @@ spatially-uniform `Float32` or a per-cell `Array{Float32,3}`.
   - `DeformationBarrier()`: Method P3, the Sandvik ellipsoidal threshold delta_ell(x)
     (same barrier as Method E), evaluated only at candidate cells here instead of every
     cell.
+  - `ODETableBarrier()`: Method P4, the closed-form fit to the BM96 ODE table T(u,s)
+    (same barrier as Method E2; Sec 12.7 found it more accurate than P3's Sandvik
+    polynomial -- mean ~0.3% vs ~2% error in the core, typical-peak region, against
+    the production table), evaluated only at candidate cells.
 `STBarrier()`/`DiffusingBarrier()` also work mechanically (spatially-uniform / per-cell
-dispatch covers them) but are not among the P1-P3 variants FRMF_project.md defines.
+dispatch covers them) but are not among the P1-P4 variants FRMF_project.md defines.
 
 **GPU** (`to_device`, e.g. `CuArray` after `using CUDA`): moves the field/k-grid and, for
-`ESPTauBarrier`/`DeformationBarrier`, the barrier's own tensor-computation scratch state
-onto device, so the smoothing IFFT and (for P2/P3) the six-FFT Psi_ij tensor + per-cell
+`ESPTauBarrier`/`DeformationBarrier`/`ODETableBarrier`, the barrier's own tensor-computation
+scratch state onto device, so the smoothing IFFT and (for P2/P3/P4) the six-FFT Psi_ij tensor + per-cell
 threshold reduction run entirely on GPU. The peak-scan and patch-claim are hand-written
 CPU `Array`-indexed loops (candidate sort, stateful sequential region-growing) and stay
 CPU-only regardless -- `delta_R` and the barrier's threshold are downloaded once per R

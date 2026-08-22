@@ -252,6 +252,16 @@ $$\delta_R(\mathbf{x}) > \frac{\delta_\mathrm{ell}(\lambda_1, \lambda_2, \lambda
 
 **Why this works for non-Gaussian fields**: for PNG density fields, the eigenvalue statistics of $\Psi_{ij}$ differ from Gaussian. For positive $f_\mathrm{NL}^\mathrm{loc}$, overdense peaks tend to be more compact and isotropic (smaller asphericity corrections → lower $\delta_\mathrm{ell}$), reducing the effective barrier and boosting the high-mass HMF. For negative $f_\mathrm{NL}$, overdense peaks are more filamentary (larger asphericity corrections → higher $\delta_\mathrm{ell}$), suppressing the HMF. This $f_\mathrm{NL}$-dependence is derived directly from the generated density field, requiring no empirical calibration of $D_B(f_\mathrm{NL})$ (cf. Achitouv & Corasaniti 2012, [[wiki/papers/1109.3196v3.md]]). Method E therefore applies to any local PNG model, including running $f_\mathrm{NL}(k)$ from Phases 4–5, without re-calibration.
 
+#### Alternative closed-form: SMT eq. (3)
+
+Sheth, Mo & Tormen (2001) provide a 2-parameter **implicit** fit to the same BM96 ellipsoidal-collapse dynamics used in §3.6, in terms of the shape variables $e_v,p_v$ (§3.6) rather than $(\lambda_1,\lambda_2,\lambda_3)$ directly:
+
+$$\frac{\delta_{cc}(e_v,p_v)}{\delta_{sc}} = 1+\beta\!\left[5(e_v^2\pm p_v^2)\frac{\delta_{cc}^2(e_v,p_v)}{\delta_{sc}^2}\right]^\gamma, \qquad \beta=0.47,\;\gamma=0.615$$
+
+(plus sign for $p_v<0$, minus for $p_v>0$; $\delta_{sc}=\Delta_c=1.686$). Given $(e_v,p_v)$ — obtained from $(\lambda_1,\lambda_2,\lambda_3)$ via $e_v=(\lambda_3-\lambda_1)/(2\delta_R)$, $p_v=(\lambda_3+\lambda_1-2\lambda_2)/(2\delta_R)$ — this is solved for $\delta_{cc}$ by 1D root-finding (e.g. bisection or Brent's method on $x=\delta_{cc}/\delta_{sc}$), no ODE integration required at evaluation time. It is an alternative barrier for Method P3 (§5.5) alongside the Sandvik polynomial above, and is independently useful as a fast validation target for the BM96 ODE solver (§3.6, §12.6).
+
+**Caveat — untested extrapolation range and finite convergence domain.** SMT calibrated eq. (3) only for modest ellipticities ($e_v\lesssim0.4$, their Fig. 1, at fixed initial $\delta_i=0.04215$ in an EdS universe) and report the fit is "good to better than 10 per cent or so" over that range. A direct numerical check (`code/compare_smt_sandvik.py`) further shows that **the implicit equation above has no finite solution at all beyond a critical ellipticity** (super-linear self-consistent equation in $x$, with exponent $2\gamma=1.23>1$): scanning $e_v\in[0,1]$, $|p_v|\leq e_v$, only 2099 of 9721 grid points (22%) admit a finite root when both eq. (3) and the self-consistent Sandvik substitution ($v=\delta_{cc}(e_v-p_v)$, $w=\delta_{cc}(3e_v+p_v)$) are solved together; both diverge together beyond $e_v\approx0.5$–$0.7$ (depending on $p_v$). Where both converge, the two fits disagree at the tens-of-percent level in $\delta_{cc}/\delta_c$: max $\approx2.1$ overall (driven by $p_v\to e_v$, where eq. (3)'s $e_v^2-p_v^2$ term vanishes but Sandvik's $w$-term does not), std $\approx0.27$; restricted to "typical peak" shapes $|p_v|\leq0.5e_v$: max $\approx0.96$, std $\approx0.13$; restricted to SMT's own tested range $e_v\leq0.5$: max $\approx0.99$, std $\approx0.18$. **Correction (superseding the "$e_v$ up to $\sim2$" estimate below and in §3.6): that estimate was wrong.** It assumed cells collapse near-marginally ($\delta_\mathrm{trial}\approx\delta_c$), giving $e_v\approx(u+s)/4$ from the required-coverage $(u_\mathrm{max},s_\mathrm{max})$ table — up to $\approx2$ at the $10^9\,M_\odot$ bin. But aspherical shapes need a correspondingly *larger* trace to collapse at all (that is the entire point of this ellipticity dependence), which shrinks the trace-normalized shape at the actual moment of collapse. Solving self-consistently (§12.7) shows the shape at collapse never exceeds $e_v\approx0.46$ across the full required-coverage table ($10^{15}$ down to $10^9\,M_\odot$), and the ODE itself has its own wall — no shape collapses at any trace, however large, past $e_v\approx0.6$–$0.7$ at $p_v=0$ (verified: pushing the trial trace to $100\delta_c$ changes nothing). So the ODE does **not** reach ellipticities beyond where SMT/Sandvik are defined; the three methods operate over essentially the same $e_v$ range. **Correction to an earlier version of this section (see §12.7): the case for Method E2 over Method E is much narrower than originally claimed.** An earlier analysis compared the raw (un-renormalized) BM96 ODE output directly against SMT/Sandvik, which are self-contained closed forms anchored to exactly $\Delta_c=1.686$ at zero shape; the raw ODE's own spherical value is $\approx1.599$ (Planck2015) due to the same $f_r$-truncation undershoot discussed above and in §12.6, so that comparison stacked a spurious constant $\sim5\%$ offset on top of the genuine shape-dependent disagreement. §12.7, corrected, finds that once this is fixed **and** the comparison is done the way each barrier is actually evaluated in production (Sandvik: directly on a cell's $(u,s)$, no self-consistent solving — see §12.7), Sandvik is close to unbiased over the typical-peak range ($u+s\lesssim1.6$, roughly $e_v\lesssim0.4$): mean $|{\rm error}|\approx2\%$, signed bias $\approx0$, max $\approx8\%$, growing to mean $\approx5\%$/max $\approx16\%$ only over the full table domain (rare, highly elongated peaks). SMT eq. (3) fares worse and more unevenly across $(e_v,p_v)$ (§12.7).
+
 ### 3.5 Density Hessian and peak identification
 
 Enables Method P (peak-patch shoreline, §5.5), which restricts halo-candidate identification to local density maxima instead of every cell — testing whether averaging over the correct (peak) ensemble accounts for part of the $\sqrt{a}=\sqrt{0.707}$ rescaling usually attributed to ellipsoidal-collapse dynamics (Sheth, Mo & Tormen 2001), independent of any change to the collapse threshold (cf. Paranjape & Sheth 2012).
@@ -285,6 +295,123 @@ Built from the traceless part of the deformation tensor $\Psi_{ij}$ already comp
 $$\bar\Psi_{ij}(\mathbf{x}) = \Psi_{ij}(\mathbf{x}) - \tfrac13\delta_{ij}\,\delta_R(\mathbf{x}), \qquad \tau(\mathbf{x})^2 \propto \mathrm{tr}\big[\bar\Psi_{ij}(\mathbf{x})\,\bar\Psi_{ij}(\mathbf{x})\big]$$
 
 (Castorina, Paranjape, Hahn & Sheth 2016, [[papers/1611.03619v1]]; $\tau$ is $\chi(5)$-distributed for a Gaussian field with $\gamma_1\to0$.) No eigenvalue decomposition is needed for P2 — only the trace of $\bar\Psi^2$, a quadratic form evaluated directly from the six $\Psi_{ij}$ components already held in memory for Method E/P3.
+
+### 3.6 Ellipsoidal collapse ODE (Bond & Myers 1996) — physics for Method E2
+
+**Purpose.** Method E (§3.4/§5.5) replaces the true ellipsoidal-collapse threshold with the Sandvik et al. polynomial fit. §12.7 (corrected — see that section for the derivation) finds the Sandvik polynomial, evaluated the way it is actually used in production (directly on a cell's $(u,s)$, no self-consistent solving), is close to unbiased over the typical-peak range ($u+s\lesssim1.6$): mean error $\approx2\%$, max $\approx8\%$, growing to mean $\approx5\%$/max $\approx16\%$ only over the full table domain (rare, highly elongated peaks) — **not** the earlier "10–30%+ systematic overestimate" claim, which conflated a spurious $\sim5\%$ normalization offset (raw BM96 ODE output vs. the fixed constant $\Delta_c=1.686$ Sandvik/SMT are anchored to) with genuine fit error. SMT eq. (3), used only for solver validation, fares worse and less evenly across $(e_v,p_v)$ (§12.7). Method E2 (§5.5) replaces the polynomial with a threshold read off a precomputed table $T(u,s)$, built by directly integrating the ellipsoidal-collapse dynamics for a dense grid of shapes — still measurably more accurate than Sandvik (§12.7: mean $0.3$–$0.4\%$, max $\sim1.3\%$ against the same table), just not by the margin previously claimed. This subsection specifies that dynamics exactly as given in Bond & Myers (1996, hereafter BM96), Appendix A ("The Homogeneous Ellipsoid Dynamics Approximation to Peak Collapse") together with §2.1.3, in enough detail to implement directly. No other ODE model (e.g. Stücker TC) is used here.
+
+**Eigenvalue convention.** BM96 order eigenvalues $\lambda_{v3}\geq\lambda_{v2}\geq\lambda_{v1}$ (eq. 2.20; the 3-axis, largest eigenvalue, collapses first). This is the same ascending-with-subscript convention already used for Method E's Sandvik criterion (§3.4), $\lambda_1\leq\lambda_2\leq\lambda_3$ — **no relabeling is needed**: $\lambda_i \equiv \lambda_{vi}$ throughout this subsection. (Caution: [[papers/other/SMT2000|Sheth, Mo & Tormen (2001)]] reuse BM96's $e_v,p_v$ values but relabel which eigenvalue is "1" vs "3" — the two papers' eigenvalue formulas for $e,p$ still agree because $e,p$ only involve max/mid/min combinations, invariant under how the indices are attached, but their explicit $\lambda_1,\lambda_2,\lambda_3$ subscripts are swapped relative to BM96. This subsection uses BM96's own native labels, matching the Sandvik/Method E convention already in §3.4.)
+
+#### State vector and master equation
+
+Track the three principal-axis scale factors $a_i(t)$ ($X_i(t) = a_i(t)\,r_i$, with $r_i = R_\mathrm{pk}$ at the patch boundary) together with the background scale factor $\bar a(t)$. BM96 eq. (A13a), generalized from the EdS eq. (2.21) to include vacuum energy (flat $\Lambda$CDM, matching §1's cosmology — curvature does not appear explicitly; see caveats below):
+
+$$\frac{d^2 a_i}{dt^2} = \frac{8}{3}\pi G\bar\rho_\mathrm{vac}\,a_i - 4\pi G\bar\rho_\mathrm{nr}(t)\,a_i\left[\frac{1}{3} + \frac{\delta_\mathrm{nr}}{3} + \frac{b_i'}{2}\delta_\mathrm{nr} + \lambda'_{\mathrm{ext},i}(t)\right], \qquad i=1,2,3$$
+
+With $\bar\rho_\mathrm{nr}(t) = \bar\rho_{\mathrm{nr},0}/\bar a^3 = \dfrac{3H_0^2\Omega_m}{8\pi G\,\bar a^3}$ and $\bar\rho_\mathrm{vac} = \dfrac{3H_0^2\Omega_\Lambda}{8\pi G}$ (constant), the coefficients reduce to quantities already defined in §1:
+
+$$\frac{d^2a_i}{dt^2} = H_0^2\Omega_\Lambda\, a_i - \frac{3H_0^2\Omega_m}{2\bar a^3}\,a_i\left[\frac{1}{3}+\frac{\delta_\mathrm{nr}}{3}+\frac{b_i'}{2}\delta_\mathrm{nr}+\lambda'_{\mathrm{ext},i}(t)\right]$$
+
+closed by the background's own Friedmann equation (so the system is self-contained — no separate lookup of $\bar a(t)$ is needed during integration):
+
+$$\frac{d\bar a}{dt} = \bar a\,H_0\,E(\bar a), \qquad E(\bar a)=\sqrt{\Omega_m/\bar a^3+\Omega_\Lambda} \quad \text{(§1.3)}$$
+
+The nonlinear density contrast (eq. 2.22):
+
+$$\delta_\mathrm{nr}(t) \equiv \frac{\bar a(t)^3}{a_1(t)a_2(t)a_3(t)} - 1$$
+
+State vector for numerical integration: $\big(\bar a,\, a_1,\dot a_1,\, a_2,\dot a_2,\, a_3,\dot a_3\big)$ — 7 coupled first-order ODEs. Recommend working in units $H_0=1$ (time unit $H_0^{-1}$) so all quantities are $O(1)$.
+
+#### Ellipsoid self-energy integrals $b_i$
+
+The anisotropic force felt by axis $i$ from the ellipsoid's own (instantaneous, current-shape) mass distribution requires (eq. 2.23):
+
+$$b_i'(t) = b_i(t) - \frac{2}{3}, \qquad b_i(t) = a_1a_2a_3\int_0^\infty \frac{d\tau}{[a_i^2+\tau]\prod_{n=1}^3[a_n^2+\tau]^{1/2}}$$
+
+**Practical evaluation via Carlson's $R_D$.** Writing $\{j,k,l\}=\{1,2,3\}$ with $j$ the axis of interest, the denominator is $(a_j^2+\tau)^{3/2}(a_k^2+\tau)^{1/2}(a_l^2+\tau)^{1/2}$, which is exactly Carlson's degenerate elliptic integral (BM96 eq. A6, matching the standard definition used by `scipy.special.elliprd`):
+
+$$b_j(t) = \frac{2}{3}\,a_1a_2a_3\;R_D\!\big(a_k^2,\,a_l^2,\,a_j^2\big), \qquad R_D(x,y,z)=\tfrac32\!\int_0^\infty\!\frac{d\tau}{\sqrt{(\tau+x)(\tau+y)}\,(\tau+z)^{3/2}}$$
+
+so each $b_i(t)$ is one call to `scipy.special.elliprd(a_k**2, a_l**2, a_i**2)` per axis per timestep (no manual quadrature needed). At the spherical point $a_1=a_2=a_3$, $b_i=2/3$ for all $i$ (so $b_i'=0$), recovering $\delta_\mathrm{ell}=0$ correction.
+
+**Implementation self-test.** BM96's own text states "Note that $b_1+b_2+b_3=0$" (Appendix A, immediately after eq. A6) — this is very likely a transcription slip in the source scan: the traceless combination is $b_1'+b_2'+b_3'=0$ by construction (each $b_i'=b_i-2/3$), which requires $\sum_i b_i = 2$, not $0$. This is confirmed independently from eq. (A8), $b_i'/2 = b_i/2-1/3$: summing over $i$ and imposing $\sum b_i'=0$ gives $\sum b_i = 2$. **Use $\sum_i b_i(t) = 2$ (exact for any $a_1,a_2,a_3$) as a unit test of the $R_D$ implementation** — it is a standard identity of the classical ellipsoid "index symbols" (e.g. Chandrasekhar 1969; Binney & Tremaine 1987) and should hold to machine precision at every timestep.
+
+#### External tidal field: linear approximation (adopted)
+
+BM96 give two approximations for $\lambda'_{\mathrm{ext},i}(t)$ (eq. A13b,c). Comparing them (their Fig. 14a) shows they agree closely once the ellipsoid is well inside collapse; the **linear approximation is adopted here** for simplicity and because it reuses machinery FRMF already has (§3.1's $D(a)$), rather than sourcing the tide from the ellipsoid's own instantaneous shape:
+
+$$\lambda'_{\mathrm{ext},i}(t) = \lambda'_{vi}(t) = \lambda'_{vi}(t_0)\,\frac{D(\bar a(t))}{D(\bar a(t_0))}, \qquad \lambda'_{vi} \equiv \lambda_{vi} - \frac{F_\mathrm{pk}}{3}$$
+
+i.e. the traceless part of the initial strain simply scales with the already-tabulated linear growth factor — **no separate ODE for the tide is needed.** Interpolate $D(\bar a)$ from a spline fit to the §3.1 quadrature rather than re-evaluating the integral at every ODE step. **Do not drop this term**: BM96 show (Fig. 14b, "isolated ellipsoid," no external tide) that omitting it gives qualitatively wrong linear-regime behavior — the self-consistent external tide is required to recover the Zel'dovich approximation at early times (BM96 §2.1.3, last paragraph).
+
+#### Eigenvalues from shape and amplitude
+
+Given the linear trace $F_\mathrm{pk}$ (the present quantity being solved for for a table entry) and shape parameters $e_v\geq0$, $-e_v\leq p_v\leq e_v$ (eq. 2.20b–d):
+
+$$\lambda_3 = \frac{F_\mathrm{pk}}{3}(1+3e_v+p_v), \quad \lambda_2 = \frac{F_\mathrm{pk}}{3}(1-2p_v), \quad \lambda_1 = \frac{F_\mathrm{pk}}{3}(1-3e_v+p_v)$$
+
+Equivalently, in terms of the already-defined Sandvik shape variables $v=\lambda_2-\lambda_1$, $w=2\lambda_3-\lambda_2-\lambda_1$ (§3.4) and using $\lambda_i\equiv\lambda_{vi}$:
+
+$$v = F_\mathrm{pk}(e_v-p_v), \qquad w = F_\mathrm{pk}(3e_v+p_v) \quad\Longleftrightarrow\quad e_v=\frac{v+w}{4F_\mathrm{pk}},\;\; p_v = \frac{w-3v}{4F_\mathrm{pk}}$$
+
+#### Dimensionless table parameterization
+
+The physical eigenvalues at redshift $z$ are $D(z)\lambda_i^\mathrm{lin}$, so the collapse threshold as a function of the physical shape variables is the fundamental object to tabulate. Define, using the Sandvik shape variables $v=\lambda_2-\lambda_1$, $w=2\lambda_3-\lambda_2-\lambda_1$ (§3.4):
+
+$$T(u,s) \equiv \frac{\delta_\mathrm{coll}^\mathrm{phys}(u\delta_c,\, s\delta_c)}{\delta_c}, \qquad u \equiv \frac{v_\mathrm{phys}}{\delta_c} = \frac{D(z)\,v}{\delta_c}, \quad s \equiv \frac{w_\mathrm{phys}}{\delta_c} = \frac{D(z)\,w}{\delta_c}$$
+
+computed once at $z=0$ ($D=1$); it is universal (independent of $\sigma_R$ or $z$). The FRMF collapse criterion at redshift $z$ (used by Method E2, §5.5) becomes:
+
+$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\;T\!\!\left(\frac{D(z)\,v_R(\mathbf{x})}{\delta_c},\;\frac{D(z)\,w_R(\mathbf{x})}{\delta_c}\right)$$
+
+At $z=0$ this reduces to $\delta_R>\delta_c\,T(v/\delta_c,w/\delta_c)$, with $T(0,0)=1$ (spherical limit $=\delta_c$).
+
+**Spherical renormalization (required in the implementation, not automatic).** A *raw* $T(u,s)$ table — one bisection pass with no post-processing — does **not** satisfy $T(0,0)=1$: it comes out to $\approx0.95$ (raw $\delta_\mathrm{coll}(0,0)\approx1.60$), reflecting BM96's own acknowledged $f_r=0.18$ freeze-out-truncation undershoot (§12.6 item 1: BM96 1996 App. A state directly that $f_r=0.18$ gives "1.61, not 1.69"). This is a known artifact of the *discrete* freeze-out cutoff, not new physics — the continuum (no-truncation) spherical-collapse limit is exactly $\Delta_c=1.686$ (verified independently via the closed-form Kepler/cycloid reduction, §12.6), and every other FRMF barrier (`ConstantBarrier`/PS, Method E's Sandvik polynomial, which is exactly $\Delta_c$ at zero asphericity by construction) is anchored to $\Delta_c$ at sphericity. Using the raw table for Method E2/P4 would give them a spurious $\sim5\%$ "easier to collapse" bias relative to every other method even for perfectly round cells. The implementation therefore divides the whole table by its own raw spherical value before use (`build_collapse_table`'s `normalize_spherical=true` default), mirroring the renormalization §12.6 already applies for the SMT/Sandvik solver-validation comparison.
+
+**Eigenvalue recovery at a table grid point $(u,s)$ and trial trace $\delta$:** at a trial trace $\delta\equiv F_\mathrm{pk}$ and fixed $(u,s)=(v/\delta_c,w/\delta_c)$, using the shape formulas above,
+
+$$\lambda_1 = \frac{\delta}{3}-\frac{u\delta_c}{2}-\frac{s\delta_c}{6}, \quad \lambda_2 = \frac{\delta}{3}+\frac{u\delta_c}{2}-\frac{s\delta_c}{6}, \quad \lambda_3 = \frac{\delta}{3}+\frac{s\delta_c}{3}, \qquad e_v=\frac{(u+s)\delta_c}{4\delta},\;\; p_v = \frac{(s-3u)\delta_c}{4\delta}$$
+
+**Required table coverage** (covering $\sim4\sigma$ of the Doroshkevich distribution of $(v,w)$ at each mass scale):
+
+| Mass | $\sigma_R$ | typical $u$ | typical $s$ | needed $u_\mathrm{max}$ | $s_\mathrm{max}$ |
+|---|---|---|---|---|---|
+| $10^{15}\,M_\odot$ | 0.3 | 0.11 | 0.20 | 0.45 | 0.78 |
+| $10^{13}\,M_\odot$ | 0.6 | 0.22 | 0.39 | 0.90 | 1.55 |
+| $10^{11}\,M_\odot$ | 1.2 | 0.45 | 0.78 | 1.80 | 3.12 |
+| $10^{9}\,M_\odot$ | 2.0 | 0.75 | 1.30 | 3.0 | 5.2 |
+
+Suggested grid: $u\in[0,4]$, $s\in[0,8]$, $100\times200$ points. Cells where no collapse occurs by $\delta=8\delta_c$ are marked $T=\infty$ — in practice this is empirically **empty** across the full suggested grid (verified: the production table has 0% $T=\infty$). This is not evidence the ODE reaches large ellipticities where the closed-form fits diverge; it is a feature of the $(u,s)$ parametrization itself. $(u,s)=(v/\delta_c,w/\delta_c)$ are the cell's fixed, trace-independent physical shear values; as the bisection raises the trial trace $\delta$ searching for the threshold, the *implied* shape at that trace, $e_v=(u+s)\delta_c/(4\delta)$, shrinks — more elongated $(u,s)$ points simply resolve to a larger critical trace at a correspondingly milder shape, not to "no solution." Checked directly against this table's own $(u_\mathrm{max},s_\mathrm{max})$ entries (§12.7): the shape at the resolved threshold never exceeds $e_v\approx0.46$, comfortably inside where the ODE itself remains finite ($e_v\lesssim0.6$–$0.7$ at $p_v=0$, confirmed independent of trace amplitude).
+
+**Computational cost**: $\sim20{,}000$ grid points $\times$ 10 bisection iterations $\times$ one 7-ODE integration each (§ "From the ODE to a table entry" below) — a one-time precomputation, parallelizable across grid points, stored as a 2D array for all subsequent FRMF runs.
+
+#### Initial conditions
+
+Set up at scale factor $\bar a(t_0)=a_i^\mathrm{start}$ deep in the linear regime (BM96 use $z_\mathrm{start}=40$ for their Fig. 14; **verify the result is insensitive to starting earlier** — BM96 note this insensitivity holds provided the external tide is correctly included). From the Zel'dovich setup (eq. 2.24), expressed in the dimensionless $a_i$ variables consistent with the rest of Appendix A (the source text's eq. 2.24 mixes $X_i$ and a term with no explicit $R_\mathrm{pk}$ factor, which is dimensionally inconsistent for $\dot X_i$ but *is* dimensionally consistent read as an equation for $\dot a_i \equiv \dot X_i/R_\mathrm{pk}$ — we adopt that reading here, independently confirmed by differentiating $X_i(t)=\bar a(t)R_\mathrm{pk}[1-\lambda_{vi}(t)]$ using the Zel'dovich velocity relation, eq. 2.3):
+
+$$a_i(t_0) = \bar a(t_0)\big[1-\lambda_{vi}(t_0)\big], \qquad \dot a_i(t_0) = H(t_0)\,a_i(t_0) - \bar a(t_0)\,H_D(t_0)\,\lambda_{vi}(t_0)$$
+
+where $H(t_0)=H_0E(\bar a(t_0))$ and $H_D(t_0)\equiv \dot D/D\big|_{t_0} = H(t_0)\left.\dfrac{d\ln D}{d\ln a}\right|_{\bar a(t_0)}$. Since this is needed only once (at $t_0$), obtain it by numerically differentiating the same $D(a)$ spline used for the external tide (a two-point centered finite difference in $\ln a$ is sufficient) rather than solving a separate growth-rate ODE.
+
+#### Freeze-out and the virialization criterion
+
+For each axis independently, once $\dot a_i<0$ (infall) and $a_i(t)$ reaches $a_i = f_r\,\bar a(t)$, **freeze it**: hold $a_i$ fixed at that value for all later times (do not continue integrating axis $i$'s equation of motion). Adopt $f_r=0.18$ (BM96 §2.1.3; reproduces the standard spherical virial density contrast of 179; BM96's Appendix A quotes $f_r=0.177$ for the same purpose — the two are consistent to the quoted precision, use $f_r=0.18$). **Practical implementation**: integrate with `scipy.integrate.solve_ivp`, one terminal `event` per active axis for $a_i(t)-f_r\bar a(t)=0$ (only while $\dot a_i<0$); on each triggered event, fix that axis's $(a_i,\dot a_i)=(f_r\bar a(t_\mathrm{event}), 0)$, remove it from the active state, and restart the integration for the remaining axes from the event time.
+
+"Virialization" (BM96's collapse indicator) is the freeze-out of the **last** axis to collapse — $\lambda_1$ (smallest eigenvalue), i.e. axis 1 in BM96's own numbering. Record $\bar a_c \equiv \bar a(t)$ at the moment axis 1 freezes.
+
+#### From the ODE to a table entry $T(u,s)$
+
+To fill in one entry of the $T(u,s)$ table above via bisection on the trial trace $\delta$: for each trial $\delta$, compute $(e_v,p_v)$ as above, set $F_\mathrm{pk}(t_0) = \delta\cdot D(\bar a(t_0))/D(1)$ (so that the *linearly extrapolated-to-$\bar a=1$* trace equals $\delta$), run the 7-ODE system from $t_0$ to $\bar a=1$, and check whether axis 1 has frozen by $\bar a=1$. Bisect on $\delta$ (smaller $\delta$ = less collapsed) to find the threshold $\delta=\delta_\mathrm{coll}(u,s)$ separating "collapsed by $\bar a=1$" from "not yet." **This requires one full ODE re-integration per bisection step — the nonlinear $b_i(t)$ feedback means there is no shortcut via linear rescaling of a single reference run.** $T(u,s)\equiv\delta_\mathrm{coll}(u,s)/\delta_c$.
+
+#### Caveats from BM96 relevant to this study
+
+- **Freeze-out sensitivity grows with ellipticity.** BM96 (Appendix A) report the 1-axis collapse redshift changes by ~1% (at $e_v=0.1$) to 4–5% ($e_v=0.3$) when $f_r$ is varied from 0.177 to 0.1, and by 10–20% for the extreme $f_r=0.01$. They only characterize this sensitivity up to $e_v\sim0.3$–0.4. FRMF's cells only reach shapes up to $e_v\approx0.46$–0.5 at the moment of collapse (§12.7, correcting the earlier "$e_v$ up to $\sim2$" estimate) — just outside, not wildly beyond, BM96's own characterized range. $f_r$-sensitivity there is still not directly tested by this implementation, but the gap to close is much smaller than originally thought.
+- **Starting redshift must be high enough for the linear (Zel'dovich) initial conditions to be accurate** — BM96 note a "few percent error" otherwise. Verify convergence by re-running a subset of table points at a higher starting redshift and confirming $T(u,s)$ does not change.
+- **Do not omit the external tide** (see above) — BM96's own isolated-ellipsoid test (no tide) fails to reproduce linear theory at early times; this is a known failure mode to guard against in the implementation, not a subtle numerical error.
+- **The homogeneous-ellipsoid / tensor-virial approximation itself is acknowledged by BM96 as approximate**: it captures the volume-averaged interior dynamics, not a real (inhomogeneous) density profile, and cannot capture misalignment between the internal shear and the external tide, which BM96 state "plays an important role" in reality. This is a physical modeling limitation of the whole approach, independent of numerical accuracy.
+- **A negative $\lambda_{vi}$ does not mean that axis never collapses.** BM96 note that for $e_v>0.33$, $\lambda_{vi}$ can be negative for the 1-axis, yet full collapse (all three axes freezing) can still occur, driven by nonlinear internal tides once the 3-axis has collapsed. An implementation that short-circuits "no collapse" for $\lambda_{vi}<0$ would be wrong.
+- **Curvature and $\Lambda$ enter only through the background $H(\bar a)$ (and hence $\bar a(t)$, $D(\bar a)$)** — there is no separate explicit curvature term in the ellipsoid equation of motion itself (BM96 test $\Omega_\mathrm{vac}\neq0$ and $\Omega_\mathrm{curv}\neq0$ cosmologies in their Fig. 14 using exactly this master equation with only the background evolution changed). Consistent with FRMF's flat-$\Lambda$CDM-only assumption (§1).
+- **Only nonrelativistic matter sources the internal (Poisson) term**; vacuum energy contributes solely the uniform, shape-independent acceleration $\tfrac83\pi G\bar\rho_\mathrm{vac}a_i$ — it does not source any $b_i'$-type anisotropic force.
 
 ---
 
@@ -502,26 +629,55 @@ where $\lambda_1 \leq \lambda_2 \leq \lambda_3$ are the ascending eigenvalues of
 
 **Key assumption**: the parameters $\alpha_1$–$\alpha_4$ in $\delta_\mathrm{ell}$ are from Sandvik et al. (2006) as given in Maggiore & Riotto 2010 Paper II eq. (15). For the ratio $R(M,z) = n_\mathrm{NG}/n_G$, only the relative change in eigenvalue statistics between NG and G runs matters — any residual calibration offset in $\delta_\mathrm{ell}$ cancels in the ratio.
 
-#### Method P: Peak-patch shoreline (P1–P3)
+#### Method E2: BM96 ODE-table shoreline
 
-Unlike Methods A–E, which assign a trajectory to every cell independently (the "all positions" ensemble), Method P restricts halo-candidate identification to local density maxima and assigns each accepted peak its own Lagrangian patch, following the peak-patch construction of Bond & Myers (1996). The purpose of this implementation is to test, directly on FRMF's realized fields rather than assumed Gaussian statistics, whether restricting to the peak ensemble accounts for part of the empirical $a=0.707$ rescaling (Sheth, Mo & Tormen 2001) via a purely statistical mechanism — see §12.5 for the full validation plan. Only variants P1–P3 are specified here; P4 (ODE-table barrier, matching the proposed Method E2) is deferred — see [[project/FRMF_propositions|FRMF_propositions.md]].
+Identical to Method E's shoreline (steps a–c above), except step d replaces the Sandvik polynomial with a table lookup $T(u,s)$ built by direct integration of the BM96 ellipsoidal-collapse ODE (§3.6), removing the polynomial fit's quantified inaccuracy (§3.4, "Alternative closed-form: SMT eq. (3)"; §12.7) rather than an extrapolation risk — see §3.6's Purpose note for why "extrapolation" was the wrong framing.
 
-**Shared algorithm** (identical for P1, P2, P3 — only the barrier test in step 3c differs):
+**One-time precomputation** (before any FRMF realization is run):
+1. Choose the $(u,s)$ grid from §3.6's "Required table coverage" table (suggested $u\in[0,4]$, $s\in[0,8]$, $100\times200$ points).
+2. For each grid point, bisect on the trial trace $\delta$ using the §3.6 ODE as the black box (recommended upper bound $\delta=8\delta_c$; mark $T=\infty$ if no collapse is found there). **Do not assume $\delta_c$ is a safe non-collapsed lower bracket bound** — per §12.6 item 1's finding, the $f_r$ freeze-out approximation undershoots $\delta_c$ by a few percent (BM96's own reported example: $1.61$ vs. $1.69$), so $\delta_c$ itself is typically *already* inside the collapsed region for near-spherical shapes. An implementation that bisects $[\delta_c,8\delta_c]$ without first checking whether $\delta_c$ is already collapsed will silently converge to $\delta_c$ regardless of the true threshold (caught in practice — see the note in §12.6). Verify the lower bound is not collapsed before bisecting, expanding it downward if it is.
+3. Store $T(u,s)$ as a 2D array (one-time cost $\sim20{,}000$ points $\times$ 10 bisection steps $\times$ one 7-ODE integration each — seconds to minutes per point given the freeze-out event handling in §3.6, so parallelize across grid points).
+
+**Per-cell collapse condition** at smoothing scale $R$, redshift $z$:
+$$\delta_{R_i}(\mathbf{x}) > \frac{\delta_c}{D(z)}\;T\!\left(\frac{D(z)\,v_{R_i}(\mathbf{x})}{\delta_c},\;\frac{D(z)\,w_{R_i}(\mathbf{x})}{\delta_c}\right)$$
+using $v_R,w_R$ from the same $\Psi_{ij}$ eigenvalues already computed for Method E (step b of Method E's algorithm) — Method E2 reuses Method E's field pipeline entirely, only the barrier lookup changes from a closed-form polynomial to a bilinear (or spline) interpolation on the precomputed $T(u,s)$ table.
+
+**Cost**: identical field/eigenvalue cost to Method E (six FFTs + eigendecomposition per scale) plus a cheap 2D table interpolation per cell — the ODE cost is entirely absorbed into the one-time precomputation.
+
+**Status**: fully implemented. ODE solver, table-build pipeline, and solver validation in `src/EllipsoidalCollapse.jl` / `scripts/build_collapse_table.jl` / `scripts/validate_bm96_ode.jl` / `notebooks/validate_bm96_ode.ipynb` (§12.6 correctness check, §12.7 SMT/Sandvik accuracy comparison, both passing). The per-cell collapse condition above is evaluated via `EllipsoidalCollapse.t_e2_fit(u,s)` — a closed-form fit (Levenberg-Marquardt least squares; 5 additive terms, one exponent fixed rather than fit — see `_T_E2_FIT_COEFFS`'s docstring for why) to the **spherically-renormalized** production $T(u,s)$ table (previous paragraph): worst-case 1.25% error over the full grid, 1.23% restricted to the core ($e_v\lesssim0.4$), exact (0%) at the spherical point by construction, cross-validated on 17 off-grid points (max 0.96%) with no sign of overfitting — comfortably inside the tightened $\le1\%$-at-the-core target (revised down from an initial 5%/10% target once it became clear the original ~5-7% ODE-vs-fit mismatch at $(0,0)$ was mostly the *un-renormalized* table's freeze-out offset, not fit quality; the fit itself was already within 1.8% of its un-normalized training table at the origin). A bilinear-interpolation fallback was evaluated but not needed once the fit met the target directly; interpolation against the (also renormalized) table would in any case be near-exact (measured worst-case 0.26% at cell midpoints) if ever wanted. `Barrier.ODETableBarrier` implements the fit as the shoreline barrier (`GridField.compute_delta_ell_e2!`, mirroring `DeformationBarrier`/`compute_delta_ell!` exactly except for the per-cell reduction formula); `save_collapse_table`/`load_collapse_table` remain available for regenerating the table or re-fitting at a different resolution.
+
+#### Method P: Peak-patch shoreline (P1–P4)
+
+Unlike Methods A–E, which assign a trajectory to every cell independently (the "all positions" ensemble), Method P restricts halo-candidate identification to local density maxima and assigns each accepted peak its own Lagrangian patch, following the peak-patch construction of Bond & Myers (1996). The purpose of this implementation is to test, directly on FRMF's realized fields rather than assumed Gaussian statistics, whether restricting to the peak ensemble accounts for part of the empirical $a=0.707$ rescaling (Sheth, Mo & Tormen 2001) via a purely statistical mechanism — see §12.5 for the full validation plan. The four variants mirror the E/E2 barrier progression exactly (§3.4, §5.5), evaluated only at peak locations instead of every cell.
+
+**Shared algorithm** (identical for P1–P4 — only the barrier test in step 3c differs):
 
 1. Initialize `Claimed[x] = False` for all $N^3$ cells.
 2. Choose a decreasing sequence of smoothing radii $R_1 > R_2 > \cdots > R_{N_R}$ (log-spaced), as in Method B.
 3. For each $R_i$ in decreasing order:
-   a. Compute $\delta_{R_i}(\mathbf{x})$ (§5.4), and $\Psi_{ij}(\mathbf{x})$ (§3.4) if using P2 or P3.
+   a. Compute $\delta_{R_i}(\mathbf{x})$ (§5.4), and $\Psi_{ij}(\mathbf{x})$ (§3.4) if using P2, P3, or P4.
    b. Compute `IsPeak[x]` via the 26-neighbor test (§3.5) over the full field; restrict candidates to cells with `Claimed[x] = False`.
    c. **Barrier test** — accept candidate $\mathbf{x}$ if:
-      - **P1**: $\delta_{R_i}(\mathbf{x}) > \delta_c(z)$
-      - **P2**: $\delta_{R_i}(\mathbf{x}) > [\delta_c + \tilde\beta\,\sigma_{0,T}(R_i)\,\tau(\mathbf{x})]/D(z)$, $\tau(\mathbf{x})$ from §3.5
-      - **P3**: $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3)/D(z)$ (Sandvik polynomial, §3.4, or the SMT eq. (3) root-find — [[project/FRMF_propositions|FRMF_propositions.md]]), eigenvalues of $\Psi_{ij}(\mathbf{x})$ evaluated only at candidate cells
+      - **P1 — constant barrier** (matches the original Paranjape & Sheth 2012 ESP model): $\delta_{R_i}(\mathbf{x}) > \delta_c/D(z)$. No shape information needed — only $H_{ij}$ for peak-finding. This is the cleanest isolation of the "ensemble effect": same threshold as Method B, only the ensemble (peaks vs. all cells) differs.
+      - **P2 — ESPτ barrier** (matches Castorina, Paranjape, Hahn & Sheth 2016): $\delta_{R_i}(\mathbf{x}) > [\delta_c + \tilde\beta\,\sigma_{0,T}(R_i)\,\tau(\mathbf{x})]/D(z)$, $\tilde\beta=\beta\sqrt{(1-\gamma^2)/5}$, $\beta=0.5$, $\tau(\mathbf{x})$ from §3.5. Needs only $\Psi_{ij}$'s trace-free quadratic invariant, not a full eigendecomposition.
+      - **P3 — deformation-tensor barrier** (matches Method E): $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3)/D(z)$ (Sandvik polynomial or SMT eq. (3) root-find, both §3.4), eigenvalues of $\Psi_{ij}(\mathbf{x})$ evaluated only at candidate cells.
+      - **P4 — ODE-table barrier** (matches Method E2): $\delta_{R_i}(\mathbf{x}) > \delta_c\,T\!\big(v(\mathbf{x})D(z)/\delta_c,\ w(\mathbf{x})D(z)/\delta_c\big)/D(z)$, using the precomputed $T(u,s)$ lookup table (§3.6) evaluated at the peak's $\Psi_{ij}$ eigenvalues $v=\lambda_2-\lambda_1$, $w=2\lambda_3-\lambda_2-\lambda_1$. The one-time ODE-table precompute cost (§3.6, §5.5 Method E2) is unchanged; the per-realization lookup cost drops relative to Method E2 since only peak candidates are queried, not every cell.
    d. Process accepted candidates at this scale in descending $\delta_{R_i}$ order (largest local density first, approximating Bond & Myers/SMT's "largest predicted mass first" global ordering within a scale bin). For each: mark `Claimed[x] = True` for only the currently **unclaimed** cells within Euclidean distance $R_i$ (spherical exclusion, §3.5). Do not extend the patch outward to compensate for cells already claimed by an earlier (equal-or-larger) peak — the true patch boundary between competing peaks is set by that competition, not by a fixed radius computed in isolation.
    e. Let $V_i = \frac43\pi R_i^3/\Delta x^3$ be the nominal patch volume in cells, and $n_\mathrm{new}$ the number of cells newly marked in step d. If $n_\mathrm{new}/V_i < f_\mathrm{min}$ (discard-vs-reduce threshold, a tunable parameter — §12.5), discard the candidate: revert its cells to `Claimed = False` and do not record a halo. Otherwise record the **actual assigned mass** $M = \bar\rho_m\, n_\mathrm{new}\, \Delta x^3$ — not the nominal $\frac43\pi\bar\rho_m R_i^3$, which would overstate the mass whenever overlap occurred.
 4. Bin the recorded $(M, \mathbf{x}_\mathrm{peak})$ list into $n_P(M,z)$.
 
-**Pseudocode (Method P1; P2/P3 differ only in the `accept(...)` test):**
+**Data and cost summary:**
+
+| Variant | Extra fields needed beyond $\delta_R$ | Per-candidate cost | Shape info used |
+|---|---|---|---|
+| P1 | $H_{ij}$ (peak-finding only) | none | none |
+| P2 | $H_{ij}$, $\Psi_{ij}$ (for $\tau$) | scalar invariant | 1 scalar ($\tau$) |
+| P3 | $H_{ij}$, $\Psi_{ij}$ (for eigenvalues) | $3\times3$ eigendecomposition or eq. (3) root-find | 2 shape params ($v,w$ or $e_v,p_v$) |
+| P4 | $H_{ij}$, $\Psi_{ij}$, precomputed $T(u,s)$ table (§3.6) | table lookup | full $(u,s)$ table |
+
+All four share the same peak-patch bookkeeping cost (sequential masking), which dominates over the barrier-evaluation cost difference between them. P4 additionally requires the one-time $T(u,s)$ precomputation (§3.6, §5.5 Method E2) to exist before any Method P run.
+
+**Pseudocode (Method P1; P2/P3/P4 differ only in the `accept(...)` test — P4's `accept` calls the same $T(u,s)$ interpolation used by Method E2):**
 
 ```
 function MethodP1(δ_field_generator, R_list, δc, D_z, f_min, cell_volume):
@@ -1041,14 +1197,62 @@ $$S_3^\mathrm{meas}(R) = \frac{\langle\delta_R^3\rangle}{\sigma_R^4} = \frac{(1/
 
 This should match the analytical integrals $6f_\mathrm{NL} I(R)/\sigma_R^4$ (Phase 3) or $2(I_A + 2I_B)/\sigma_R^4$ (Phase 4). Agreement confirms the field generation is correct before any mass function comparison.
 
-### 12.5 Method P (P1–P3) Validation
+### 12.5 Method P (P1–P4) Validation
 
-The purpose of this implementation phase is to test P1 and P2 (and, time permitting, P3) against N-body-calibrated references, and to characterize three things the algorithm depends on:
+The purpose of this implementation phase is to test P1 and P2 (and, time permitting, P3, then P4 once Method E2's table is validated per §12.6) against N-body-calibrated references, and to characterize three things the algorithm depends on:
 
-1. **Comparison with simulations.** For Gaussian ICs, compare $n_{P1}$, $n_{P2}$, $n_{P3}$ against PS, SMT (§4.1), and — where available — published N-body halo mass functions. P3 is expected to land close to Method E / SMT, since it uses the same Sandvik/SMT threshold, just evaluated only at peaks; P1 and P2 are the ones whose comparison to PS/SMT is genuinely informative, since neither uses any ellipsoidal-collapse threshold information at all.
+1. **Comparison with simulations.** For Gaussian ICs, compare $n_{P1}$, $n_{P2}$, $n_{P3}$, $n_{P4}$ against PS, SMT (§4.1), and — where available — published N-body halo mass functions. P3 and P4 are expected to land close to Method E / Method E2 / SMT respectively, since each uses the corresponding ellipsoidal-collapse threshold, just evaluated only at peaks; P1 and P2 are the ones whose comparison to PS/SMT is genuinely informative, since neither uses any ellipsoidal-collapse threshold information at all. P4 additionally isolates whether any Method E2 vs. Method E discrepancy (§12.7's quantified Sandvik-vs-ODE inaccuracy) survives when evaluated only at peaks.
 2. **Grid resolution effects.** Run at several $(N, L)$ combinations to test the peak-finding resolution requirement flagged in §3.5 ($\Delta x \ll R_*$): check whether $n_P(M)$ converges as $N$ increases at fixed $L$, and whether the 26-neighbor peak test systematically miscounts peaks at coarse resolution relative to finer grids.
 3. **Discard-vs-reduce threshold $f_\mathrm{min}$.** Vary $f_\mathrm{min}$ (step 3e, §5.5) and check for a spurious pileup of tiny reduced-mass halos at the low-mass end when $f_\mathrm{min}$ is too permissive, versus loss of legitimate low-mass halos when it is too strict. Report $n_P(M)$ sensitivity to $f_\mathrm{min}$ as a systematic-uncertainty band.
 4. **Does Method P resolve the $\sqrt{0.707}$ issue?** The central scientific question: compare $n_{P1}/n_B$ (peak ensemble vs. all-positions ensemble, same constant barrier $\delta_c$ in both) against the empirical Sheth-Tormen boost $n_\mathrm{SMT}/n_\mathrm{PS}$ at high mass. If $n_{P1}/n_B$ tracks $n_\mathrm{SMT}/n_\mathrm{PS}$ reasonably well at large $\nu$, that is direct field-level evidence for the [[papers/other/Paranjape2012|Paranjape & Sheth (2012)]] ensemble-averaging mechanism — a purely statistical explanation for part of $a=0.707$, independent of Method E's ellipsoidal-collapse threshold. If $n_{P1}$ falls well short of $n_\mathrm{SMT}$, the ensemble effect is smaller in practice than the analytic Gaussian-statistics calculation suggested, and the ellipsoidal threshold (Method E/P3) is doing more of the work.
+
+### 12.6 BM96 ODE Solver Validation via SMT eq. (3)
+
+Before using the §3.6 ODE to build the $T(u,s)$ table for Method E2, validate the solver implementation itself. [[papers/other/SMT2000|Sheth, Mo & Tormen (2001)]] built their closed-form eq. (3) precisely by fitting to numerical solutions of this same BM96 dynamics, and state the fit is "good to better than 10 per cent or so" over the range they tested (their Fig. 1: fixed initial linear overdensity $\delta_i=0.04215$ at high starting redshift in an EdS universe, $e_v$ up to $\sim0.4$, $|p_v|\leq e_v$). This gives a direct, independent correctness check with a known tolerance, reusing `code/compare_smt_sandvik.py`'s existing SMT eq. (3) root-finder (§3.4, "Alternative closed-form: SMT eq. (3)").
+
+**Recommended procedure:**
+1. **Spherical sanity check first.** Run the §3.6 ODE at $e_v=p_v=0$ (spherical) with small $\delta_i=0.04215$ at $z_\mathrm{start}=40$ (EdS background, $\Omega_m=1,\Omega_\Lambda=0$, matching SMT's own test setup exactly). Extract $\bar a_c^\mathrm{sph}$, the expansion factor at 1-axis freeze-out, and compute $\delta_i\cdot\bar a_c^\mathrm{sph}/\bar a(t_0)$. **This does NOT reproduce $\Delta_c=1.686$ to sub-percent** — BM96 (1996) Appendix A state directly that their freeze-out device with $f_r=0.18$ gives a linear threshold of "1.61, not 1.69, which translates into a 5% rise in the virialization redshift over the usual value adopted" (their own worked example, for the $\Lambda\neq0$ "cold collapse" case). The correct target for this check is therefore **BM96's own quoted $\approx1.61$, not $1.686$**; a correct implementation should land within about 1% of $1.61$ (confirmed: a from-scratch reimplementation got $1.604$, and independently reproduced $1.61$ via the closed-form Kepler/cycloid reduction in the $\delta_i\to0$ limit — the raw ODE dynamics and Zel'dovich initial conditions are exact, and the $\sim5\%$ gap from $1.686$ is *entirely* the freeze-out approximation's known, documented undershoot, not a bug). **A large deviation from $\approx1.61$ indicates an ODE or freeze-out bug; a large deviation from $1.686$ does not** — fix before proceeding only in the former case.
+2. **Grid scan in $(e_v,p_v)$.** For a grid of $(e_v,p_v)$ within SMT's tested range ($e_v\lesssim0.4$, $|p_v|\leq e_v$ — the same range already used as the "core" sub-range in the SMT-vs-Sandvik comparison), run the same fixed-$\delta_i$, EdS setup, extract $\bar a_c(e_v,p_v)$, and compute
+$$\delta_{cc}^\mathrm{ODE}(e_v,p_v) = \Delta_c\cdot\frac{\bar a_c(e_v,p_v)}{\bar a_c^\mathrm{sph}}$$
+(normalizing by the spherical run rather than by $\delta_i$ directly cancels any residual freeze-out normalization offset).
+3. **Compare to SMT eq. (3).** Root-find $\delta_{cc}^\mathrm{SMT}(e_v,p_v)$ from eq. (3) at the same grid points (reusing `smt_residual` from `code/compare_smt_sandvik.py`) and compute $|\delta_{cc}^\mathrm{ODE}-\delta_{cc}^\mathrm{SMT}|/\delta_{cc}^\mathrm{SMT}$.
+4. **Interpretation.** Agreement to within SMT's stated ~10% over this range confirms the ODE implementation. Systematic disagreement exceeding that — restricted to this range where SMT itself validated the fit against the same dynamics — points to a bug (a likely candidate given the caveats in §3.6: sign or normalization error in $b_i'$, incorrect external-tide scaling, or a freeze-out/event-detection error), not a genuine BM96-vs-SMT physics discrepancy.
+5. **Unit test independent of the full dynamics**: verify $\sum_i b_i(a_1,a_2,a_3) = 2$ (§3.6) for several representative $(a_1,a_2,a_3)$ triples — this isolates the Carlson-$R_D$ evaluation from the time integration and freeze-out logic.
+
+**Caveat on step 2's normalization.** Fixing $\delta_i=0.04215$ and normalizing by the spherical run ($\Delta_c\cdot\bar a_c(e_v,p_v)/\bar a_c^\mathrm{sph}$) reproduces SMT's own literal test recipe but is only approximate away from the spherical point, and its fixed, small $\delta_i$ means most of the $(e_v,p_v)$ wedge never collapses at all (only ~28% of SMT's own tested grid collapses under this recipe), sharply limiting the comparison's coverage. §12.7 uses the more rigorous [`shape_delta_coll`](../src/EllipsoidalCollapse.jl) instead — bisecting the trace linearly extrapolated to today at fixed shape, the same convention `build_collapse_table` uses — for the definitive accuracy comparison. Use this section (12.6) only for the initial correctness check against SMT's own numbers; use §12.7 for anything quantitative.
+
+### 12.7 SMT eq. (3) and Sandvik Accuracy over the Relevant $e_v$ Range
+
+**This section was corrected after an initial version overstated both fits' inaccuracy** (see `notebooks/validate_bm96_ode.ipynb` and `notebooks/bm96_table_convention_comparison.ipynb` for the full derivations and diagnostic cells). Two independent issues were found and fixed:
+
+1. **A normalization bug in the original procedure.** `shape_delta_coll(e_v,p_v)` — the low-level function that runs the raw BM96 ODE at fixed shape — was compared *directly*, un-normalized, against `smt_delta_cc`/`sandvik_delta_cc`. But `shape_delta_coll(0,0)` is **not** $\Delta_c=1.686$: it is $\approx1.599$ (Planck2015) / $\approx1.603$ (EdS), the same $f_r$-truncation undershoot documented in §12.6 item 1 (BM96's own "1.61, not 1.69"). SMT/Sandvik, by contrast, are self-contained closed forms algebraically anchored to exactly $\Delta_c$ at zero shape by their own construction. Comparing the two directly therefore stacked a spurious, constant $\sim5\%$ offset on top of the genuine shape-dependent disagreement, inflating every reported error. The fix is to self-normalize the ODE side first: $\delta_{cc}^\mathrm{ODE}(e_v,p_v) \equiv \Delta_c\cdot\mathrm{shape\_delta\_coll}(e_v,p_v)/\mathrm{shape\_delta\_coll}(0,0)$, guaranteed to equal $\Delta_c$ exactly at $(0,0)$ — the same device already used correctly for `delta_cc_ode_table` in the ODE-vs-SMT solver check (§12.6) and for the production $T(u,s)$ table itself (§3.6 "Spherical renormalization").
+
+2. **A methodology mismatch for Sandvik specifically, found after fixing (1).** Even the corrected, self-normalized $\delta_{cc}^\mathrm{ODE}(e_v,p_v)$ is not quite the right comparison for Sandvik's accuracy, because it is inherently a *fixed-shape* quantity — "what trace does a shape need to just collapse" — obtained by solving `sandvik_delta_cc`'s implicit equation self-consistently for the trace at fixed $(e_v,p_v)$. **Production code never does this.** `DeformationBarrier`/`compute_delta_ell!` evaluates the Sandvik polynomial as a direct, explicit function of a cell's already-known $(u,s)$ (from its actual deformation-tensor eigenvalues) — no self-consistent solving anywhere in the pipeline (the same is true of `ODETableBarrier`/`t_e2_fit`). The fixed-shape comparison is unavoidable for SMT eq. (3), which has no other natural parametrization, but for Sandvik the fair comparison is direct: evaluate the Sandvik formula at each $(u,s)$ on the production table's own grid and compare against $\Delta_c\cdot T(u,s)$ — exactly what `ODETableBarrier` looks up, with no self-consistent solve or shape-space reparametrization involved.
+
+**Procedure A — fixed-shape, self-normalized** (`notebooks/validate_bm96_ode.ipynb`; the fair comparison for SMT, and useful context for Sandvik):
+1. For a grid of $e_v\in[0.02,0.65]$ at fixed $p_v\in\{0,0.25,-0.25\}$, compute $\delta_{cc}^\mathrm{ODE}(e_v,p_v)=\Delta_c\cdot\mathrm{shape\_delta\_coll}(e_v,p_v)/\mathrm{shape\_delta\_coll}(0,0)$ in both EdS ($\Omega_m=1$, matching SMT/Sandvik's calibration) and Planck2015 ($\Omega_m=0.3175$, FRMF's actual cosmology).
+2. Compute $\delta_{cc}^\mathrm{SMT}$ and $\delta_{cc}^\mathrm{Sandvik}$ (self-consistent) at the same grid points.
+3. Compare: cosmology-only effect (Planck-ODE vs. EdS-ODE), and each closed form against both ODE cosmologies.
+
+**Procedure B — direct $(u,s)$-space, production-matching** (`notebooks/bm96_table_convention_comparison.ipynb`, "authoritative accuracy metric" section; the number to quote for Sandvik):
+1. Evaluate the Sandvik polynomial directly at each $(u,s)$ on the production $100\times200$ table grid ($u\in[0,4]$, $s\in[0,8]$): $\delta_\mathrm{Sandvik}(u,s)=\Delta_c[1+0.2809(\Delta_c u)^{1.3557}+0.070(\Delta_c s)^{1.41205}]$.
+2. Compare against $\Delta_c\cdot T(u,s)$, the production table's own (spherically renormalized) value at that grid point.
+3. Report separately for the full domain and for the "core" typical-peak region $u+s\le1.6$ (roughly $e_v\lesssim0.4$ at the trace where a shape actually collapses — the same region `t_e2_fit`'s own accuracy is quoted over, §3.6).
+
+**Findings:**
+- **Cosmology barely matters for the ODE itself**: EdS vs. Planck2015 agree to within ~1% (max 1.6%) across the full range at all three $p_v$ values — the growth-factor extrapolation absorbs almost all of the cosmology dependence. The EdS-vs-Planck cosmology mismatch is *not* a significant source of SMT/Sandvik's inaccuracy.
+- **Procedure A (fixed-shape, self-normalized)**, SMT vs. Planck-ODE, and Sandvik vs. Planck-ODE for context:
+
+| $p_v$ | SMT, full range ($e_v\lesssim0.5$) | SMT, restricted to $e_v\le0.4$ | Sandvik, full range | Sandvik, restricted to $e_v\le0.4$ |
+|---|---|---|---|---|
+| $0.0$ | mean $+5\%$, max $17\%$ | mean $+4\%$, max $12\%$ | mean $+1\%$, max $23\%$ | mean $-1\%$, max $5\%$ |
+| $0.25$ | mean $-2\%$, max $15\%$ | mean $-5\%$, max $15\%$ | mean $+5\%$, max $24\%$ | mean $+3\%$, max $9\%$ |
+| $-0.25$ | mean $+17\%$, max $22\%$ | mean $+17\%$, max $22\%$ | mean $+6\%$, max $39\%$ | mean $+6\%$, max $39\%$ |
+
+  $p_v=-0.25$ remains SMT's worst case even *inside* its own tested range ($e_v\le0.4$) — SMT's stated "~10% or so" does not hold uniformly in $p_v$. Sandvik does not compensate for SMT's weak spot: it is worse than SMT at $p_v=0.25$ (where SMT is closest to the ODE) and only better at $p_v=-0.25$ (where SMT is worst) — the two fits fail in different, non-overlapping parts of shape space.
+- **Procedure B (direct $(u,s)$-space, the number that should be quoted for Sandvik)**: over the full table domain ($u\le4$, $s\le8$), Sandvik has mean error $5.3\%$ (max $16.0\%$) against the production table. Restricted to the core, typical-peak region ($u+s\le1.6$), Sandvik has mean error $2.0\%$ (max $8.0\%$) with **essentially zero signed bias** (mean signed error $+0.07\%$) — i.e. scatter, not a systematic over- or under-estimate. `t_e2_fit` (Method E2/P4's fit to the same table) is more accurate still by construction (mean $0.3$–$0.4\%$, max $\sim1.3\%$, both regions — it was fit directly to this table), but Sandvik's own accuracy in the region that matters for most halos is much better than Procedure A's fixed-shape numbers suggest.
+
+**Conclusion (corrected)**: Method E2's ODE table remains measurably more accurate than the Sandvik polynomial (§3.6: $\sim0.3\%$ vs. $\sim2\%$ mean error in the core region, by the production-matching Procedure B), and clearly more accurate than SMT eq. (3) (which is not even used in production — solver-validation only). But the case is a modest, few-percent-level accuracy improvement in the core, not the originally claimed "10–30%+ systematic overestimate" — that number conflated a $\sim5\%$ normalization bug with genuine fit error, and additionally used a fixed-shape self-consistent-solve comparison that does not match how Sandvik is actually evaluated in production. Sandvik's accuracy is close to unbiased for typical peaks; both fits' errors grow toward the tail of the domain (highly elongated, rare shapes), where Method E2/P4's table lookup is the more clearly justified choice.
 
 ---
 
@@ -1065,7 +1269,8 @@ The purpose of this implementation phase is to test P1 and P2 (and, time permitt
 | 5 | + arbitrary $F(k)$ | Same as Phase 4 with general $F(k)$ | $R(M,z)$ for any local model |
 | 5B | + pairing | $\Phi^\pm$ from $\pm\eta$, same $f_\mathrm{NL}(\phi_G^2-\langle\phi_G^2\rangle)$; average pair HMFs | VSF$(M)$, signal preservation check |
 | E | NG field (any phase) | Compute $\Psi_{ij}(\mathbf{x})$ per scale (6 FFTs); per-cell 3×3 eigenvalues $\lambda_1\leq\lambda_2\leq\lambda_3$; shoreline with $\delta_R > \delta_\mathrm{ell}(\lambda_i)/D(z)$ | $R(M,z)$ with non-spherical collapse from first principles; no $D_B(f_\mathrm{NL})$ calibration |
-| P1–P3 | Gaussian or NG field | 26-neighbor peak test (§3.5) restricted to unclaimed cells; barrier test (constant / ESPτ / Sandvik-SMT); spherical patch claim with discard-vs-reduce threshold $f_\mathrm{min}$ (§5.5) | $n_P(M,z)$; tests whether the peak ensemble (vs. all-positions) accounts for part of $a=0.707$ (§12.5) |
+| **E2** | NG field (any phase) | Same as Method E, but $\delta_\mathrm{ell}$ replaced by a table lookup $T(u,s)$ precomputed from the BM96 ellipsoidal-collapse ODE (§3.6); solver validated against SMT eq. (3) (§12.6), fit accuracy quantified against Sandvik (§12.7) | $R(M,z)$ using a collapse threshold accurate to the ODE ($\sim0.3\%$ mean error) vs. Sandvik's $\sim2\%$ mean error in the core, typical-peak region (§12.7) |
+| P1–P4 | Gaussian or NG field | 26-neighbor peak test (§3.5) restricted to unclaimed cells; barrier test (constant / ESPτ / Sandvik-SMT / $T(u,s)$ table); spherical patch claim with discard-vs-reduce threshold $f_\mathrm{min}$ (§5.5) | $n_P(M,z)$; tests whether the peak ensemble (vs. all-positions) accounts for part of $a=0.707$ (§12.5); P4 additionally tests Method E2's table evaluated only at peaks |
 
 **Barrier combinations for PNG phases (3–5):** All of Methods A, B, C, D can be combined with non-Gaussian density fields from Phases 3–5. The most physically motivated combination for comparison with N-body is Method D-diff (correlated diffusing barrier + shoreline) applied to the non-Gaussian field from Phase 3, which directly implements the Maggiore & Riotto Paper III path-integral result with barrier stochasticity. The expected ratio $R = n_\mathrm{NG}/n_G$ should agree with the LV formula with $\delta_c \to \sqrt{a}\,\delta_c$.
 
@@ -1100,3 +1305,9 @@ The purpose of this implementation phase is to test P1 and P2 (and, time permitt
 | `IsPeak[x]`, `Claimed[x]` | Boolean grid arrays used by Method P: 26-neighbor local-maximum flag, and patch-ownership mask (§3.5, §5.5) |
 | $\tau(\mathbf{x})$ | ESPτ shear scalar, $\propto\sqrt{\mathrm{tr}(\bar\Psi_{ij}\bar\Psi_{ij})}$; used in Method P2 barrier (§3.5) |
 | $f_\mathrm{min}$ | Method P discard-vs-reduce threshold: minimum surviving fraction of a candidate's nominal volume to be recorded as a halo rather than discarded (§5.5, §12.5) |
+| $a_i(t)$, $\bar a(t)$ | BM96 ellipsoid principal-axis scale factors and background scale factor (§3.6); $X_i(t)=a_i(t)R_\mathrm{pk}$ |
+| $\delta_\mathrm{nr}(t) = \bar a^3/(a_1a_2a_3)-1$ | Nonlinear density contrast during ellipsoidal collapse (§3.6, BM96 eq. 2.22) |
+| $b_i(t)$, $b_i'=b_i-2/3$ | Ellipsoid self-energy integrals (BM96 eq. 2.23), evaluated via Carlson's $R_D$; satisfy $\sum_ib_i=2$ exactly (§3.6) |
+| $F_\mathrm{pk}$, $e_v$, $p_v$, $\lambda_{vi}$ | BM96 linear trace, shear ellipticity, prolateness, and eigenvalues (eq. 2.20); $\lambda_{vi}\equiv\lambda_i$, same convention as Method E's $\lambda_1\leq\lambda_2\leq\lambda_3$ (§3.6) |
+| $f_r=0.18$ | BM96 radial freeze-out factor; axis $i$ freezes when $a_i=f_r\bar a$ during infall (§3.6) |
+| $T(u,s)$ | Method E2 ODE-table collapse threshold, $\delta_\mathrm{coll}(u,s)/\delta_c$ (§3.6, §5.5) |
