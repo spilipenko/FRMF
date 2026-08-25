@@ -8,7 +8,8 @@ using ..PowerSpectrum: normalize_amplitude, sigma_R
 using ..GrowthFactor: delta_c, growth_factor
 using ..GridField: make_k_grid, generate_field, smooth_field_into!, _make_irfft_plan
 using ..MassFunction: mass_from_R
-using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!, barrier_name
+using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!,
+                  compute_threshold!, barrier_name
 
 export compute_pp, is_local_max26, bin_halo_catalog
 
@@ -225,8 +226,12 @@ mean/sample-std of the binned catalog density.
 
 **Barrier (variant selector)**: any `AbstractBarrier` from `Barrier.jl` works --
 `compute_pp` calls `setup!`/`reset!`/`compute_step!` exactly like `compute_frmf`'s
-shoreline loop, then dispatches the candidate scan on whether `compute_step!` returned a
-spatially-uniform `Float32` or a per-cell `Array{Float32,3}`.
+shoreline loop. `compute_step!` returning `Float32`/`Array{Float32,3}` (homogeneous
+threshold) dispatches the candidate scan directly, scaled by `1/D(z)`; returning `nothing`
+(nonlinear per-cell threshold: `ESPTauBarrier`/`DeformationBarrier`/`ODETableBarrier`)
+means `compute_pp` instead calls `compute_threshold!(barrier, i, sigma_arr, R, Dz)` to get
+the actual threshold at this run's redshift (`Dz` folded into the nonlinear reduction
+itself -- see `AbstractBarrier`'s docstring).
   - `ConstantBarrier()` (default): Method P1, plain delta_c(z).
   - `ESPTauBarrier()`: Method P2, the trace-free shear invariant tau(x) (Castorina,
     Paranjape, Hahn & Sheth 2016) -- single free parameter `beta`, no eigenvalue sort.
@@ -293,7 +298,8 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
 
     A  = normalize_amplitude(cosmo)
     dc = delta_c(z, cosmo)
-    Dz_inv = Float32(1.0 / growth_factor(z, cosmo))
+    Dz     = growth_factor(z, cosmo)
+    Dz_inv = Float32(1.0 / Dz)
     cell_volume = cell_size^3
     rho_m = rho_bar_m(cosmo)
     sigma_arr = [sigma_R(R, A, cosmo) for R in R_arr]
@@ -343,7 +349,13 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             thr = compute_step!(barrier, dh_dev, k_dev, norm, i, sigma_arr, R)
             # Peak-scan/patch-claim are hand-written CPU Array loops; download once here.
             delta_R_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
-            candidates = if thr isa Float32
+            candidates = if thr === nothing
+                # Nonlinear per-cell threshold (Deformation/ODETable/ESPTau): Dz must be
+                # folded into the reduction itself -- see AbstractBarrier's docstring.
+                thr_z = compute_threshold!(barrier, i, sigma_arr, R, Dz)
+                thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
+                _collect_candidates_barrier(delta_R_cpu, claimed, thr_cpu, N, prev, next)
+            elseif thr isa Float32
                 _collect_candidates(delta_R_cpu, claimed, thr * Dz_inv, N, prev, next)
             else
                 thr_cpu = thr isa Array{Float32,3} ? thr : Array(thr)

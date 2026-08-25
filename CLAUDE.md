@@ -129,7 +129,13 @@ FRMF/
 │   │                                     #   verifies GPU path reproduces CPU catalog exactly before timing
 │   ├── make_ics.jl                       # Ginnungagap white-noise ICs: Stahl et al. and Baldi et al. setups
 │   ├── build_collapse_table.jl           # One-time T(u,s) table precompute (Sec 3.6/5.5 Method E2)
-│   └── validate_bm96_ode.jl              # Sec 12.6 BM96 ODE solver validation report
+│   ├── validate_bm96_ode.jl              # Sec 12.6 BM96 ODE solver validation report
+│   ├── compare_e_e2_p3_p4.jl             # Gaussian-IC sanity check: E vs E2 (compute_frmf) and
+│   │                                     #   P3 vs P4 (compute_pp), N=512/L=200/z=0, GPU
+│   ├── sim_compare_e2.jl                 # Extends frmf_{stahl,baldi}_full.h5 with the E2
+│   │                                     #   (odetable_orig/odetable_mod) groups, GPU
+│   └── sim_compare_p3_p4.jl              # Extends pp_{stahl,baldi}_full.h5 with the P3/P4
+│                                         #   groups, GPU
 ├── results/                              # Output files from scripts (tracked in git, except
 │                                         #   results/simulations/ -- 10GB+ Rockstar catalogs, gitignored);
 │                                         #   collapse_table.h5 is the production T(u,s) table (Method E2)
@@ -238,12 +244,12 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 | 4 | Complete | Running f_NL (Baldi et al. 2024 tanh model): `generate_fk_field`, `make_fnl_tanh`, running S3 integrals (I_A, I_B), `ratio_*_running`; notebook phase4-running-fnl.ipynb |
 | 5 | Complete | General running non-Gaussianity (arbitrary F(k)): `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; notebook phase5-running-fnl.ipynb |
 | 6 | Complete | Method B (shoreline) vs PS, n_R convergence: notebook phase6-shoreline-convergence.ipynb; barriers D-ST and D-diff implemented (`barrier=:ST` / `barrier=(:diffusing, D_B)`) |
-| Method E/E2 | Complete | Deformation-tensor (`DeformationBarrier`, Sandvik polynomial) and BM96 ODE-table (`ODETableBarrier`, `t_e2_fit`) shoreline barriers (§3.4/§3.6/§5.5); GPU-accelerated (CUDA/AMDGPU via `to_device`); production `T(u,s)` table built (`results/collapse_table.h5`, `scripts/build_collapse_table.jl`) and validated against the BM96 ODE (`notebooks/validate_bm96_ode.ipynb`, `notebooks/bm96_table_convention_comparison.ipynb`, §12.6/§12.7). Sandvik is close to unbiased for typical peaks (~2% mean error); `t_e2_fit` is more accurate still (~0.3% mean) — see §12.7 (corrected 2026-08-22: an earlier version of this comparison had a δc-normalization bug that inflated Sandvik's apparent error to a spurious "10-30%+ systematic overestimate") |
-| Method P (P1-P4) | P1-P3 complete; P4 implemented, sim validation pending | Peak-patch shoreline (`PeakPatch.jl`, `compute_pp`), restricting halo candidates to local density maxima (§5.5, §12.5); P1 (constant barrier), P2 (ESPτ), P3 (Sandvik) validated against Stahl/Baldi Rockstar catalogs (`notebooks/phaseP1-peak-patch.ipynb`, `notebooks/Compare_Simulations_PP.ipynb`, `results/peak_patch_p{1,2,3}_*.pdf`); P2/P3 GPU-accelerated (`scripts/benchmark_pp_gpu.jl`). P4 (`ODETableBarrier`) is implemented and unit-tested but has no simulation-comparison notebook/results yet — natural next step now that Method E2's table is validated (§12.6/§12.7) |
+| Method E/E2 | Complete | Deformation-tensor (`DeformationBarrier`, Sandvik polynomial) and BM96 ODE-table (`ODETableBarrier`, `t_e2_fit`) shoreline barriers (§3.4/§3.6/§5.5); GPU-accelerated (CUDA/AMDGPU via `to_device`); production `T(u,s)` table built (`results/collapse_table.h5`, `scripts/build_collapse_table.jl`) and validated against the BM96 ODE (`notebooks/validate_bm96_ode.ipynb`, `notebooks/bm96_table_convention_comparison.ipynb`, §12.6/§12.7). Sandvik is close to unbiased for typical peaks (~2% mean error); `t_e2_fit` is more accurate still (~0.3% mean) — see §12.7 (corrected 2026-08-22: an earlier version of this comparison had a δc-normalization bug that inflated Sandvik's apparent error to a spurious "10-30%+ systematic overestimate"). E2 also validated against Stahl/Baldi Rockstar catalogs alongside E, both as original (factor=1.0) and rescaled (factor=0.84) threshold variants (`notebooks/Compare_Simulations.ipynb`, `results/frmf_{stahl,baldi}_full.h5` groups `odetable_orig`/`odetable_mod`, produced by `scripts/sim_compare_e2.jl` on GPU) — E2 tracks E closely (within a few % through the bulk of the mass range, growing to ~10-20% in the noisy few-halo high-mass tail), consistent with a Gaussian-IC E-vs-E2 sanity check at N=512/L=200/z=0 (`scripts/compare_e_e2_p3_p4.jl`, `results/compare_e_e2_p3_p4.h5`) run before committing to the full sim comparison |
+| Method P (P1-P4) | Complete | Peak-patch shoreline (`PeakPatch.jl`, `compute_pp`), restricting halo candidates to local density maxima (§5.5, §12.5); P1 (constant barrier), P2 (ESPτ), P3 (Sandvik), P4 (`ODETableBarrier`, Method E2's `t_e2_fit`) all validated against Stahl/Baldi Rockstar catalogs (`notebooks/phaseP1-peak-patch.ipynb` for P1-P3 on Gaussian ICs; `notebooks/Compare_Simulations_PP.ipynb` for all four vs simulations, `results/pp_{stahl,baldi}_full.h5` groups `P1`-`P4`; `results/peak_patch_p{1,2,3}_*.pdf`); P2/P3/P4 GPU-accelerated (`scripts/benchmark_pp_gpu.jl` for P2/P3; P4 computed on GPU via `scripts/sim_compare_p3_p4.jl` and the P3/P4 Gaussian-IC sanity run `scripts/compare_e_e2_p3_p4.jl`). P4 tracks P3 closely (same magnitude of agreement/high-mass-tail noise as E vs E2 above) and neither systematically beats the other against Stahl/Baldi at the snapshot/mass resolution available — see `Compare_Simulations_PP.ipynb`'s discussion cell |
 
 ### GPU Acceleration
 
-The smoothing loop (top-hat multiply + irfft + reductions) can run on GPU by passing `to_device` to `compute_frmf`. Field generation always runs on CPU.
+The smoothing loop (top-hat multiply + irfft + reductions) can run on GPU by passing `to_device` to `compute_frmf`. Field generation always runs on CPU. `to_device` is also forwarded to the barrier's `setup!` (fixed 2026-08-24 — previously `compute_frmf` always allocated barrier state on CPU regardless of `to_device`, unlike `compute_pp`, which already forwarded it), so `DeformationBarrier`/`ODETableBarrier`/`ESPTauBarrier`'s six-FFT Ψ_ij tensor computation and per-cell reduction (`compute_delta_ell!`/`compute_delta_ell_e2!`/`compute_esptau_threshold!`) run on GPU too, not just the smoothing loop. Measured on an AMD Radeon 8060S at N=512: tensor computation ~2.5-2.6x faster on GPU (2.4-2.5s CPU vs 0.3s GPU), the per-cell reduction ~35-65x faster (0.9-1.7s CPU vs 0.02-0.03s GPU) — this reduction step is what the redshift-dependence fix below now calls once per (R,z) pair instead of once per R, so the GPU path matters more than before.
 
 ```julia
 using CUDA                 # or: using AMDGPU (then to_device=ROCArray)
@@ -256,6 +262,7 @@ result = compute_frmf(N, L, z, cosmo; to_device=CuArray)
 - `exceedance_fraction`, `measure_skewness`, `measure_rms` on `AbstractArray` use `mapreduce`, which dispatches to cuBLAS/rocBLAS reduction kernels automatically.
 - `_make_irfft_plan(w::Array, N)` uses `FFTW.MEASURE`; `_make_irfft_plan(w::AbstractArray, N)` uses plain `plan_irfft` (dispatches to cuFFT/rocFFT via AbstractFFTs).
 - CPU path (`to_device=identity`) is unchanged: `Array{Float32,3}` methods with `@tturbo` reductions and LUT-based window loop still dispatch correctly.
+- For `DeformationBarrier`/`ODETableBarrier`/`ESPTauBarrier`: `compute_frmf`'s shoreline loop passes the device-resident field/k-grid (not a CPU-downloaded copy) into `compute_step!`/`compute_threshold!`, matching the barrier's own `setup!(...; to_device=to_device)` allocation — mirrors `compute_pp`'s existing device handling. Only the nonlinear per-cell threshold array is downloaded to CPU, right before the CPU-only `shore_update_barrier!` call.
 
 **CUDA/AMDGPU are not in Project.toml** — they are loaded by the user. Adding them via `Pkg.add` would make them hard dependencies (requiring GPU hardware on every machine). Instead, install them in your global Julia environment once and load before calling `compute_frmf`.
 
@@ -302,7 +309,9 @@ See `notebooks/Compare_Simulations.ipynb` for the reference implementation
 Scratch space for things worth writing down but not stable enough for the sections above.
 Prune entries here once they're either resolved or promoted into the relevant section.
 
-**Remote compute machine.** `ssh 192.168.1.14` (passwordless key auth already set up) —
+**Remote compute machine.** IP address varies depending on which network it's on — currently
+`ssh 192.168.1.70` (as of 2026-08-24; was `192.168.1.14` previously). Passwordless key auth
+already set up —
 Fedora, hostname `fedora`, project copy at `~/work/FRMF`. 32 cores / 124 GiB unified memory,
 AMD GPU with ROCm (`AMDGPU.jl` v2.5.1 already installed in the *global* Julia environment,
 not the project — see "GPU Acceleration" above for why); Julia 1.12.6, faster than the local
@@ -316,7 +325,7 @@ it's updated by `rsync` from the local machine's working tree, e.g.:
 rsync -avz --progress \
   --exclude='.git/' --exclude='.CondaPkg/' --exclude='.ipynb_checkpoints/' \
   --exclude='.claude/' --exclude='results/simulations/' \
-  /path/to/local/FRMF/ 192.168.1.14:~/work/FRMF/
+  /path/to/local/FRMF/ 192.168.1.70:~/work/FRMF/
 ```
 Both copies can independently accumulate **uncommitted** work (e.g. a Method P4 simulation
 run started remotely while the local copy is mid-edit on something else) — before rsyncing,

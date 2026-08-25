@@ -1120,6 +1120,132 @@ end
     @test barrier_name(ODETableBarrier(0.84)) == "odetable(factor=0.84)"
 end
 
+@testset "Redshift-dependent shear barriers: Dz folded into the nonlinear reduction" begin
+    # Regression tests for the bug fixed 2026-08-24: DeformationBarrier/ODETableBarrier/
+    # ESPTauBarrier's thresholds are nonlinear (non-homogeneous-degree-1) functions of the
+    # local field, so D(z) must be folded into the reduction (scaling the eigenvalue
+    # differences / shear tensor before the fractional powers / sqrt), not applied as a
+    # uniform 1/D(z) divisor on the finished z=0 threshold. See GridField.compute_delta_ell!'s
+    # docstring and FRMF_project.md Sec 3.4 for the derivation.
+    N_t = 5
+    pxx = randn(Float32, N_t, N_t, N_t) .* 0.3f0
+    pyy = randn(Float32, N_t, N_t, N_t) .* 0.3f0
+    pzz = randn(Float32, N_t, N_t, N_t) .* 0.3f0
+    pxy = randn(Float32, N_t, N_t, N_t) .* 0.1f0
+    pxz = randn(Float32, N_t, N_t, N_t) .* 0.1f0
+    pyz = randn(Float32, N_t, N_t, N_t) .* 0.1f0
+    Dz  = 0.5
+
+    @testset "Dz=1.0 reduces to the original (undated) formula" begin
+        out_new = Array{Float32}(undef, N_t, N_t, N_t)
+        out_old = Array{Float32}(undef, N_t, N_t, N_t)
+        compute_delta_ell!(out_new, pxx, pyy, pzz, pxy, pxz, pyz; factor=0.84, Dz=1.0)
+        compute_delta_ell!(out_old, pxx, pyy, pzz, pxy, pxz, pyz; factor=0.84)
+        @test out_new == out_old
+
+        compute_delta_ell_e2!(out_new, pxx, pyy, pzz, pxy, pxz, pyz; factor=0.84, Dz=1.0)
+        compute_delta_ell_e2!(out_old, pxx, pyy, pzz, pxy, pxz, pyz; factor=0.84)
+        @test out_new == out_old
+
+        compute_esptau_threshold!(out_new, pxx, pyy, pzz, pxy, pxz, pyz; beta=0.7, Dz=1.0)
+        compute_esptau_threshold!(out_old, pxx, pyy, pzz, pxy, pxz, pyz; beta=0.7)
+        @test out_new == out_old
+    end
+
+    @testset "Dz != 1.0: correct formula vs. the old (buggy) whole-array divide" begin
+        # The correct z-dependent threshold (Dz folded into the shape terms) must differ
+        # from naively scaling the z=0 threshold by 1/Dz -- if this test ever finds them
+        # equal, the fix has regressed back to the old (physically wrong) behavior.
+        thr_correct = Array{Float32}(undef, N_t, N_t, N_t)
+        thr_z0      = Array{Float32}(undef, N_t, N_t, N_t)
+        compute_delta_ell!(thr_correct, pxx, pyy, pzz, pxy, pxz, pyz; factor=1.0, Dz=Dz)
+        compute_delta_ell!(thr_z0,      pxx, pyy, pzz, pxy, pxz, pyz; factor=1.0)
+        thr_naive = thr_z0 ./ Float32(Dz)
+        @test !(thr_correct ≈ thr_naive)
+        # Corrected threshold must still reduce to delta_c/Dz at the spherical limit.
+        v_dc = Float32(1.686 / 3)
+        psi_dc = fill(v_dc, N_t, N_t, N_t)
+        zero_arr = zeros(Float32, N_t, N_t, N_t)
+        thr_sph = Array{Float32}(undef, N_t, N_t, N_t)
+        compute_delta_ell!(thr_sph, psi_dc, psi_dc, psi_dc, zero_arr, zero_arr, zero_arr; Dz=Dz)
+        @test all(thr_sph .≈ Float32(1.686 / Dz))
+
+        # Same check for the E2/T_fit reduction.
+        compute_delta_ell_e2!(thr_correct, pxx, pyy, pzz, pxy, pxz, pyz; factor=1.0, Dz=Dz)
+        compute_delta_ell_e2!(thr_z0,      pxx, pyy, pzz, pxy, pxz, pyz; factor=1.0)
+        thr_naive = thr_z0 ./ Float32(Dz)
+        @test !(thr_correct ≈ thr_naive)
+
+        # Same check for ESPTau's additive shear term.
+        compute_esptau_threshold!(thr_correct, pxx, pyy, pzz, pxy, pxz, pyz; beta=0.5, Dz=Dz)
+        compute_esptau_threshold!(thr_z0,      pxx, pyy, pzz, pxy, pxz, pyz; beta=0.5)
+        thr_naive = thr_z0 ./ Float32(Dz)
+        @test !(thr_correct ≈ thr_naive)
+        thr_esp_sph = Array{Float32}(undef, N_t, N_t, N_t)
+        compute_esptau_threshold!(thr_esp_sph, psi_dc, psi_dc, psi_dc, zero_arr, zero_arr, zero_arr; Dz=Dz)
+        @test all(thr_esp_sph .≈ Float32(1.686 / Dz))
+    end
+
+    @testset "compute_step!/compute_threshold! contract" begin
+        N, L = 16, 100.0
+        A = normalize_amplitude(cosmo)
+        dh, norm, k_mag = generate_field(N, L, A, cosmo; seed=5)
+        R = 8.0
+        sigma_arr = [sigma_R(R, A, cosmo)]
+
+        for (BarrierT,) in ((DeformationBarrier,), (ODETableBarrier,), (ESPTauBarrier,))
+            b = BarrierT()
+            setup!(b, N, L, sigma_arr)
+            reset!(b, 1, 42)
+            # compute_step! only does the R-dependent, z-independent tensor computation
+            # now -- it must return nothing for these three barrier types.
+            thr = compute_step!(b, dh, k_mag, norm, 1, sigma_arr, R)
+            @test thr === nothing
+            # compute_threshold! at Dz=1.0 must match calling the old-style reduction
+            # directly on the barrier's cached tensor state.
+            # compute_threshold! returns a reference to the barrier's own scratch buffer
+            # (reused/overwritten on the next call), so a snapshot to compare against a
+            # second call must be copied.
+            thr_z0 = copy(compute_threshold!(b, 1, sigma_arr, R, 1.0))
+            @test all(isfinite, thr_z0)
+            thr_z1 = compute_threshold!(b, 1, sigma_arr, R, 0.5)
+            @test all(isfinite, thr_z1)
+            @test !(thr_z0 ≈ thr_z1)
+        end
+    end
+
+    @testset "compute_frmf: vector-z matches scalar-z for shear barriers (z>0)" begin
+        # Mirrors the "compute_frmf multi-z" test pattern, but for a barrier that needed
+        # the compute_step!/compute_threshold! split -- makes sure both the amortized
+        # (vector z, one compute_step! call shared across z) and non-amortized (scalar z)
+        # code paths agree, since they now take different branches internally.
+        N, L = 32, 30.0
+        z_vec = [0.0, 1.45]
+        for barrier_ctor in (DeformationBarrier, ODETableBarrier, ESPTauBarrier)
+            res_vec = compute_frmf(N, L, z_vec, cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            res_sc0 = compute_frmf(N, L, 0.0,   cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            res_sc1 = compute_frmf(N, L, 1.45,  cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            @test res_vec.f[:, 1] ≈ res_sc0.f
+            @test res_vec.f[:, 2] ≈ res_sc1.f
+            # And the z=1.45 column must differ from a naive 1/D(z) rescaling of the z=0
+            # column (the whole point of the fix) -- skip cells with f=0 or 1 (saturated,
+            # insensitive to the threshold shift).
+            mid = 0.0 .< res_sc0.f .< 1.0
+            @test any(mid) && !(res_vec.f[mid, 2] ≈ res_sc0.f[mid])
+        end
+    end
+
+    @testset "compute_pp: shear barriers at z>0 run without error" begin
+        N, L = 32, 100.0
+        for barrier_ctor in (DeformationBarrier, ODETableBarrier, ESPTauBarrier)
+            r = compute_pp(N, L, 1.45, cosmo; n_R=8, seed=1, Nreal=1, f_min=0.2,
+                            barrier=barrier_ctor())
+            @test all(r.n .>= 0.0)
+            @test r.n_halos_mean >= 0
+        end
+    end
+end
+
 @testset "EllipsoidalCollapse: t_e2_fit accuracy" begin
     # Spherical point: t_e2_fit(0,0) = 1 EXACTLY -- the fit is anchored to the
     # spherically-renormalized table (T(0,0)=1 by construction, matching
@@ -1300,6 +1426,40 @@ end
             @test r_cpu.n_halos_mean == r_gpu.n_halos_mean
             reldiff = abs.(r_cpu.n .- r_gpu.n) ./ max.(r_cpu.n, 1e-30)
             @test maximum(reldiff[r_cpu.n .> 0]; init=0.0) < 0.05
+        end
+    end
+end
+
+@testset "compute_frmf GPU (to_device=CuArray): barrier state now runs on device" begin
+    # Regression test for the 2026-08-24 fix: compute_frmf previously never forwarded
+    # to_device to the barrier's setup!, so DeformationBarrier/ODETableBarrier/
+    # ESPTauBarrier's tensor+reduction always ran on CPU even when to_device=CuArray was
+    # passed (unlike compute_pp, which already forwarded it). Verifies the GPU path now
+    # actually engages (matches compute_pp's own GPU test pattern) and agrees with CPU,
+    # for both scalar and vector z (the vector-z path is what amortizes the six-FFT tensor
+    # computation across redshifts, while the nonlinear reduction still runs once per
+    # (R,z) pair on-device after the redshift-dependence fix).
+    cuda_ok = try
+        using CUDA
+        CUDA.functional()
+    catch
+        false
+    end
+    if !cuda_ok
+        @test_skip "CUDA not functional on this machine"
+    else
+        N, L = 32, 30.0
+        for barrier_ctor in (ConstantBarrier, ESPTauBarrier, DeformationBarrier, ODETableBarrier)
+            r_cpu = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
+            r_gpu = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
+                                  to_device=CuArray)
+            @test r_cpu.f ≈ r_gpu.f atol=1e-5
+
+            zv = [0.0, 1.45]
+            rv_cpu = compute_frmf(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
+            rv_gpu = compute_frmf(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
+                                   to_device=CuArray)
+            @test rv_cpu.f ≈ rv_gpu.f atol=1e-5
         end
     end
 end

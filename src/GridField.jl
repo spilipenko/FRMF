@@ -144,19 +144,33 @@ solve is not a precision regression in practice.
 end
 
 """
-    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0)
+    compute_delta_ell!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0, Dz=1.0)
 
 Compute the per-cell ellipsoidal collapse threshold δ_ell(x) from the six
 real-space deformation tensor components. Uses the Sandvik et al. (2006)
 formula (cited in Maggiore & Riotto 2010 Paper II eq. 15):
 
-  δ_ell = δ_c [1 + 0.2809 (λ₂-λ₁)^1.3557 + 0.070 (2λ₃-λ₂-λ₁)^1.41205]
+  δ_ell = (δ_c/Dz) [1 + 0.2809 (Dz(λ₂-λ₁))^1.3557 + 0.070 (Dz(2λ₃-λ₂-λ₁))^1.41205]
 
-where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x), and δ_c = 1.686 * factor.
-`factor` rescales the spherical-collapse threshold (default 1.0 = unmodified Δc=1.686);
-passed through from `DeformationBarrier.factor`.
-The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c (both corrections vanish), independent of
-the common eigenvalue's magnitude.
+where λ₁ ≤ λ₂ ≤ λ₃ are the ascending eigenvalues of Ψ_ij(x) (computed from the
+z=0-extrapolated field passed in), δ_c = 1.686 * factor, and `Dz` = D(z) is the linear
+growth factor at the redshift being evaluated (default 1.0 = z=0, reducing to the
+original z-independent formula). `factor` rescales the spherical-collapse threshold
+(default 1.0 = unmodified Δc=1.686); passed through from `DeformationBarrier.factor`.
+The spherical limit λ₁=λ₂=λ₃ gives δ_ell = δ_c/Dz (both corrections vanish), independent
+of the common eigenvalue's magnitude.
+
+**Why Dz multiplies the shape terms, not just the prefactor** (FRMF_project.md §3.6
+derives this explicitly for the ODE-table barrier; the same argument applies here since
+both formulas are nonlinear, non-homogeneous-degree-1 functions of raw, dimensional
+eigenvalue differences): (λ₂-λ₁) etc. are z=0-extrapolated quantities. The *physical*
+value of these differences at redshift z is `Dz*(λ₂-λ₁)`, and the ellipsoidal collapse
+threshold (a fixed function of the *physical* shape at the epoch being probed, by EdS
+self-similarity) must be evaluated using that physical value, not the z=0-extrapolated
+one. Passing `Dz` only as a uniform divisor of the whole bracket (as an earlier version of
+this function did) is exact at Dz=1 but wrong at any other z, since `x -> x^1.3557` is not
+homogeneous of degree 1 -- this was a real bug (silently inflating the barrier at z>0,
+worse at higher z) fixed by moving Dz inside the fractional powers.
 
 Dominates `DeformationBarrier`'s per-step cost (~85% of wall time at N=512, unthreaded);
 parallelized with `Threads.@threads` — embarrassingly parallel, each cell writes only its
@@ -172,12 +186,12 @@ function compute_delta_ell!(delta_ell::Array{Float32,3},
                               psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
                               psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
                               psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
-                              factor::Float64=1.0)
+                              factor::Float64=1.0, Dz::Float64=1.0)
     Δc = 1.686 * factor
     @inbounds Threads.@threads :static for i in eachindex(delta_ell)
         delta_ell[i] = Float32(_delta_ell_scalar(
             Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
-            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc, Dz
         ))
     end
 end
@@ -186,11 +200,11 @@ end
 # threaded loop) and GPU (Float32-throughout, broadcast) methods -- keeps the two paths
 # from silently drifting apart. Pure/allocation-free, so it also broadcasts on GPU.
 @inline function _delta_ell_scalar(a11::T, a22::T, a33::T, a12::T, a13::T, a23::T,
-                                    Δc::T) where {T<:AbstractFloat}
+                                    Δc::T, Dz::T) where {T<:AbstractFloat}
     λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
-    oblate  = max(λ2 - λ1, zero(T))
-    prolate = max(2λ3 - λ2 - λ1, zero(T))
-    return Δc * (1 + T(0.2809) * oblate^T(1.3557) + T(0.070) * prolate^T(1.41205))
+    oblate  = max(λ2 - λ1, zero(T)) * Dz
+    prolate = max(2λ3 - λ2 - λ1, zero(T)) * Dz
+    return (Δc/Dz) * (1 + T(0.2809) * oblate^T(1.3557) + T(0.070) * prolate^T(1.41205))
 end
 
 # GPU path: Float32 throughout (validated against the CPU Float64 path in
@@ -200,36 +214,42 @@ function compute_delta_ell!(delta_ell::AbstractArray,
                               psi_xx::AbstractArray, psi_yy::AbstractArray,
                               psi_zz::AbstractArray, psi_xy::AbstractArray,
                               psi_xz::AbstractArray, psi_yz::AbstractArray;
-                              factor::Float64=1.0)
+                              factor::Float64=1.0, Dz::Float64=1.0)
     Δc = Float32(1.686 * factor)
-    @. delta_ell = _delta_ell_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc)
+    Dz32 = Float32(Dz)
+    @. delta_ell = _delta_ell_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc, Dz32)
 end
 
 """
-    compute_delta_ell_e2!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0)
+    compute_delta_ell_e2!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0, Dz=1.0)
 
 Method E2's per-cell ellipsoidal collapse threshold, using the closed-form
 fit `EllipsoidalCollapse.t_e2_fit` to the BM96 ODE table `T(u,s)` (Sec 3.6,
 Sec 12.7) in place of `compute_delta_ell!`'s Sandvik polynomial:
 
-  δ_ell = δ_c * T_fit(u, s),  u = (λ₂-λ₁)/δ_c,  s = (2λ₃-λ₂-λ₁)/δ_c
+  δ_ell = (δ_c/Dz) * T_fit(u, s),  u = Dz(λ₂-λ₁)/δ_c,  s = Dz(2λ₃-λ₂-λ₁)/δ_c
 
-with λ₁ ≤ λ₂ ≤ λ₃ the ascending eigenvalues of Ψ_ij(x) and δ_c = 1.686 *
-`factor`. Same structure as `compute_delta_ell!` (same six real-space tensor
-components, same `Threads.@threads`/broadcast CPU-GPU split) -- only the
-per-cell reduction differs, so `ODETableBarrier` (Method E2) otherwise
-mirrors `DeformationBarrier` (Method E) exactly.
+with λ₁ ≤ λ₂ ≤ λ₃ the ascending eigenvalues of Ψ_ij(x) (computed from the z=0-extrapolated
+field passed in), δ_c = 1.686 * `factor`, and `Dz` = D(z) the linear growth factor at the
+redshift being evaluated (default 1.0 = z=0, reducing to the original z-independent
+formula) -- this is exactly the z-dependent condition FRMF_project.md §3.6 derives (the
+`u,s` arguments to `T` there are explicitly `D(z)*v/δ_c`, `D(z)*w/δ_c`, not the raw z=0
+ratios), see `compute_delta_ell!`'s docstring for why Dz must multiply the shape terms
+rather than only divide the final output. Same structure as `compute_delta_ell!` (same six
+real-space tensor components, same `Threads.@threads`/broadcast CPU-GPU split) -- only the
+per-cell reduction differs, so `ODETableBarrier` (Method E2) otherwise mirrors
+`DeformationBarrier` (Method E) exactly.
 """
 function compute_delta_ell_e2!(delta_ell::Array{Float32,3},
                                  psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
                                  psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
                                  psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
-                                 factor::Float64=1.0)
+                                 factor::Float64=1.0, Dz::Float64=1.0)
     Δc = 1.686 * factor
     @inbounds Threads.@threads :static for i in eachindex(delta_ell)
         delta_ell[i] = Float32(_delta_ell_e2_scalar(
             Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
-            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc, Dz
         ))
     end
 end
@@ -237,20 +257,21 @@ end
 # Scalar T_fit-based reduction shared by compute_delta_ell_e2!'s CPU (Float64-accumulated)
 # and GPU (Float32-throughout) methods -- mirrors _delta_ell_scalar's structure exactly.
 @inline function _delta_ell_e2_scalar(a11::T, a22::T, a33::T, a12::T, a13::T, a23::T,
-                                       Δc::T) where {T<:AbstractFloat}
+                                       Δc::T, Dz::T) where {T<:AbstractFloat}
     λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
-    u = (λ2 - λ1) / Δc
-    s = (2λ3 - λ2 - λ1) / Δc
-    return Δc * _t_e2_fit_scalar(u, s)
+    u = Dz * (λ2 - λ1) / Δc
+    s = Dz * (2λ3 - λ2 - λ1) / Δc
+    return (Δc/Dz) * _t_e2_fit_scalar(u, s)
 end
 
 function compute_delta_ell_e2!(delta_ell::AbstractArray,
                                  psi_xx::AbstractArray, psi_yy::AbstractArray,
                                  psi_zz::AbstractArray, psi_xy::AbstractArray,
                                  psi_xz::AbstractArray, psi_yz::AbstractArray;
-                                 factor::Float64=1.0)
+                                 factor::Float64=1.0, Dz::Float64=1.0)
     Δc = Float32(1.686 * factor)
-    @. delta_ell = _delta_ell_e2_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc)
+    Dz32 = Float32(Dz)
+    @. delta_ell = _delta_ell_e2_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc, Dz32)
 end
 
 """
@@ -316,19 +337,26 @@ function compute_psi_tensor!(psi_xx::AbstractArray, psi_yy::AbstractArray,
 end
 
 """
-    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5)
+    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5, Dz=1.0)
 
 Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FRMF's
 gamma=0 simplification -- see FRMF_project.md Section 3.5 "ESPtau shear scalar" and
 `Barrier.ESPTauBarrier`'s docstring for the derivation):
 
-  B(x) = Delta_c + beta*sqrt(3/2) * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
+  B(x) = Delta_c/Dz + beta*sqrt(3/2) * Dz * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
 
 where Psibar_ij = Psi_ij - (delta/3) delta_ij is the traceless part of the deformation
-tensor and delta = psi_xx+psi_yy+psi_zz (trace identity, Section 3.4 -- no separate
-delta_R array needed). Delta_c = 1.686 is the fixed EdS constant (the caller applies the
-1/D(z) redshift scaling to the whole returned array, same convention as
-`compute_delta_ell!`/`DeformationBarrier`).
+tensor (computed from the z=0-extrapolated field passed in) and delta = psi_xx+psi_yy+psi_zz
+(trace identity, Section 3.4 -- no separate delta_R array needed). Delta_c = 1.686 is the
+fixed EdS constant and `Dz` = D(z) is the linear growth factor at the redshift being
+evaluated (default 1.0 = z=0, reducing to the original z-independent formula). `Dz`
+multiplies the shear term (not just divides the whole expression) for the same reason
+given in `compute_delta_ell!`'s docstring: `tr[Psibar^2]` is built from the z=0-extrapolated
+psi components, so its *physical* value at redshift z is `Dz^2 * tr[Psibar^2]`, and
+`sqrt(...)` of that carries one power of `Dz`, not `1/Dz`. An earlier version of this
+function applied only a whole-array `1/D(z)` division at the call site, which was correct
+at Dz=1 but wrong at any other z -- it inflated the shear term by `1/Dz^2` relative to the
+correct scaling, oversuppressing the mass function at z>0.
 
 tr[Psibar^2] is clamped to >= 0 before the sqrt to guard against floating-point
 round-off in the near-isotropic (spherical) limit, where it should be exactly zero.
@@ -337,15 +365,16 @@ function compute_esptau_threshold!(thr::Array{Float32,3},
                                     psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
                                     psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
                                     psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
-                                    beta::Float64=0.5)
+                                    beta::Float64=0.5, Dz::Float64=1.0)
     c   = Float32(beta * sqrt(1.5))
     Δc  = 1.686f0
+    Dz32 = Float32(Dz)
     @inbounds Threads.@threads :static for i in eachindex(thr)
         delta   = psi_xx[i] + psi_yy[i] + psi_zz[i]
         tr_psi2 = psi_xx[i]^2 + psi_yy[i]^2 + psi_zz[i]^2 +
                   2f0 * (psi_xy[i]^2 + psi_xz[i]^2 + psi_yz[i]^2)
         tr_psibar2 = max(tr_psi2 - delta^2 / 3f0, 0f0)
-        thr[i] = Δc + c * sqrt(tr_psibar2)
+        thr[i] = Δc/Dz32 + c * Dz32 * sqrt(tr_psibar2)
     end
 end
 
@@ -356,10 +385,11 @@ function compute_esptau_threshold!(thr::AbstractArray,
                                     psi_xx::AbstractArray, psi_yy::AbstractArray,
                                     psi_zz::AbstractArray, psi_xy::AbstractArray,
                                     psi_xz::AbstractArray, psi_yz::AbstractArray;
-                                    beta::Float64=0.5)
+                                    beta::Float64=0.5, Dz::Float64=1.0)
     c  = Float32(beta * sqrt(1.5))
     Δc = 1.686f0
-    @. thr = Δc + c * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
+    Dz32 = Float32(Dz)
+    @. thr = Δc/Dz32 + c * Dz32 * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
                                 2f0*(psi_xy^2 + psi_xz^2 + psi_yz^2) -
                                 (psi_xx + psi_yy + psi_zz)^2 / 3f0, 0f0))
 end

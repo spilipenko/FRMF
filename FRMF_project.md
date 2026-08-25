@@ -238,9 +238,13 @@ A region collapses to form a halo when the local density exceeds an eigenvalue-d
 
 $$\delta_\mathrm{ell}(\lambda_1, \lambda_2, \lambda_3) = \delta_c\!\left[1 + \alpha_1(\lambda_2 - \lambda_1)^{\alpha_2} + \alpha_3(2\lambda_3 - \lambda_2 - \lambda_1)^{\alpha_4}\right]$$
 
-with calibrated parameters $\alpha_1 \simeq 0.2809$, $\alpha_2 = 1.3557$, $\alpha_3 \simeq 0.070$, $\alpha_4 \simeq 1.41205$, and eigenvalues in **ascending** order $\lambda_1 \leq \lambda_2 \leq \lambda_3$. The collapse condition is:
+with calibrated parameters $\alpha_1 \simeq 0.2809$, $\alpha_2 = 1.3557$, $\alpha_3 \simeq 0.070$, $\alpha_4 \simeq 1.41205$, and eigenvalues in **ascending** order $\lambda_1 \leq \lambda_2 \leq \lambda_3$, computed from the density field linearly extrapolated to $z=0$.
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_\mathrm{ell}(\lambda_1, \lambda_2, \lambda_3)}{D(z)}$$
+**Redshift dependence (correction, 2026-08-24).** An earlier version of this section applied $D(z)$ as a uniform divisor of the whole bracket, $\delta_R(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3)/D(z)$. That is exact at $z=0$ but wrong at any other redshift: $(\lambda_2-\lambda_1)^{\alpha_2}$ is not homogeneous of degree 1, so dividing the *whole* nonlinear bracket by $D(z)$ is not the same as evaluating the threshold at the eigenvalues' actual *physical* value at redshift $z$, which is $D(z)$ times the $z=0$-extrapolated value (same argument as §3.6's derivation for Method E2's $T(u,s)$, which already got this right). The corrected collapse condition folds $D(z)$ into the shape terms before the fractional powers:
+
+$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\left[1 + \alpha_1\big(D(z)(\lambda_2 - \lambda_1)\big)^{\alpha_2} + \alpha_3\big(D(z)(2\lambda_3 - \lambda_2 - \lambda_1)\big)^{\alpha_4}\right]$$
+
+The two forms coincide at $z=0$ ($D(z)=1$); at $z>0$ the earlier (uncorrected) form inflates the shape correction by $D(z)^{-\alpha_2}$ instead of the correct $D(z)^{+(\alpha_2-1)}$, oversuppressing the mass function at higher $z$ (e.g. a spurious factor $\sim D(z)^{-1.71}\approx3\times$ at $z=1.45$, Planck2015). Method P2's ESP$\tau$ barrier (§3.5) and Method E2's $T(u,s)$ table (§3.6) have the analogous correction; see `GridField.compute_delta_ell!`'s docstring for the full derivation.
 
 **Sign convention check**: both correction terms are non-negative in the ascending ordering:
 - $(\lambda_2 - \lambda_1) \geq 0$: spread of the two smaller eigenvalues (oblate component).
@@ -603,10 +607,10 @@ Maintain a persistent barrier array $B[\mathbf{x}]$ across the $R$-loop:
 
 Replaces the density threshold in the Method B shoreline with the eigenvalue criterion from §3.4. This is the physically motivated non-spherical collapse extension that does not require calibration of barrier parameters against non-Gaussian simulations.
 
-**Collapse condition**: at smoothing scale $R$, mark cell $\mathbf{x}$ as first-upcrossing if the local density exceeds the Sandvik asphericity threshold (§3.4):
-$$\delta_{R_i}(\mathbf{x}) > \frac{\delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3)}{D(z)}$$
-$$\delta_\mathrm{ell} = \delta_c\!\left[1 + 0.2809\,(\lambda_2 - \lambda_1)^{1.3557} + 0.070\,(2\lambda_3 - \lambda_2 - \lambda_1)^{1.41205}\right]$$
-where $\lambda_1 \leq \lambda_2 \leq \lambda_3$ are the ascending eigenvalues of the deformation tensor at cell $\mathbf{x}$.
+**Collapse condition**: at smoothing scale $R$, mark cell $\mathbf{x}$ as first-upcrossing if the local density exceeds the Sandvik asphericity threshold, with $D(z)$ folded into the shape terms per the §3.4 correction:
+$$\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3;\,D(z))$$
+$$\delta_\mathrm{ell} = \frac{\delta_c}{D(z)}\!\left[1 + 0.2809\,\big(D(z)(\lambda_2 - \lambda_1)\big)^{1.3557} + 0.070\,\big(D(z)(2\lambda_3 - \lambda_2 - \lambda_1)\big)^{1.41205}\right]$$
+where $\lambda_1 \leq \lambda_2 \leq \lambda_3$ are the ascending eigenvalues of the deformation tensor at cell $\mathbf{x}$, computed from the $z=0$-extrapolated field.
 
 **Algorithm** (replaces step 3b of the Method B shoreline):
 
@@ -617,7 +621,7 @@ where $\lambda_1 \leq \lambda_2 \leq \lambda_3$ are the ascending eigenvalues of
       $$\Psi_{\alpha\beta}(\mathbf{x}) = \mathrm{IFFT}\!\left[\frac{k_\alpha k_\beta}{k^2}\,\hat\delta_{R_i}(\mathbf{k})\right], \quad (\alpha,\beta) \in \{(x,x),(y,y),(z,z),(x,y),(x,z),(y,z)\}$$
       Set $k=0$ mode to zero before each IFFT.
    c. At each cell $\mathbf{x}$ with Shore[$\mathbf{x}$] = False, assemble the $3\times3$ symmetric matrix $[\Psi_{\alpha\beta}(\mathbf{x})]$ and compute all three eigenvalues $\lambda_1 \leq \lambda_2 \leq \lambda_3$ (ascending).
-   d. Compute $\delta_\mathrm{ell}(\mathbf{x}) = \delta_c[1 + 0.2809\,(\lambda_2{-}\lambda_1)^{1.3557} + 0.070\,(2\lambda_3{-}\lambda_2{-}\lambda_1)^{1.41205}]$. Mark: Shore[$\mathbf{x}$] = True where $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\mathbf{x})/D(z)$.
+   d. Compute $\delta_\mathrm{ell}(\mathbf{x}) = \frac{\delta_c}{D(z)}[1 + 0.2809\,(D(z)(\lambda_2{-}\lambda_1))^{1.3557} + 0.070\,(D(z)(2\lambda_3{-}\lambda_2{-}\lambda_1))^{1.41205}]$. Mark: Shore[$\mathbf{x}$] = True where $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\mathbf{x})$.
 3. Compute exceedance fractions and mass function as in §5.6.
 
 **Computational cost**: six additional FFTs per smoothing scale (one per tensor component), plus per-cell 3×3 eigenvalue decomposition (negligible: $\sim100$ FLOPs per cell vs $\sim N\log N$ per FFT). Total cost $\approx 7\times$ Method B per scale. Memory: six additional $N^3$ float arrays for the tensor components (reused across scales).
@@ -659,8 +663,8 @@ Unlike Methods A–E, which assign a trajectory to every cell independently (the
    b. Compute `IsPeak[x]` via the 26-neighbor test (§3.5) over the full field; restrict candidates to cells with `Claimed[x] = False`.
    c. **Barrier test** — accept candidate $\mathbf{x}$ if:
       - **P1 — constant barrier** (matches the original Paranjape & Sheth 2012 ESP model): $\delta_{R_i}(\mathbf{x}) > \delta_c/D(z)$. No shape information needed — only $H_{ij}$ for peak-finding. This is the cleanest isolation of the "ensemble effect": same threshold as Method B, only the ensemble (peaks vs. all cells) differs.
-      - **P2 — ESPτ barrier** (matches Castorina, Paranjape, Hahn & Sheth 2016): $\delta_{R_i}(\mathbf{x}) > [\delta_c + \tilde\beta\,\sigma_{0,T}(R_i)\,\tau(\mathbf{x})]/D(z)$, $\tilde\beta=\beta\sqrt{(1-\gamma^2)/5}$, $\beta=0.5$, $\tau(\mathbf{x})$ from §3.5. Needs only $\Psi_{ij}$'s trace-free quadratic invariant, not a full eigendecomposition.
-      - **P3 — deformation-tensor barrier** (matches Method E): $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3)/D(z)$ (Sandvik polynomial or SMT eq. (3) root-find, both §3.4), eigenvalues of $\Psi_{ij}(\mathbf{x})$ evaluated only at candidate cells.
+      - **P2 — ESPτ barrier** (matches Castorina, Paranjape, Hahn & Sheth 2016): $\delta_{R_i}(\mathbf{x}) > \delta_c/D(z) + \tilde\beta\,D(z)\,\sigma_{0,T}(R_i)\,\tau(\mathbf{x})$, $\tilde\beta=\beta\sqrt{(1-\gamma^2)/5}$, $\beta=0.5$, $\tau(\mathbf{x})$ from §3.5, both computed from the $z=0$-extrapolated field. Needs only $\Psi_{ij}$'s trace-free quadratic invariant, not a full eigendecomposition. (The extra $D(z)$ on the shear term, not just a whole-expression $1/D(z)$, is the same correction as Method E's -- see §3.4.)
+      - **P3 — deformation-tensor barrier** (matches Method E): $\delta_{R_i}(\mathbf{x}) > \delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3;\,D(z))$ (§3.4's $D(z)$-corrected Sandvik polynomial, or SMT eq. (3) root-find), eigenvalues of $\Psi_{ij}(\mathbf{x})$ evaluated only at candidate cells.
       - **P4 — ODE-table barrier** (matches Method E2): $\delta_{R_i}(\mathbf{x}) > \delta_c\,T\!\big(v(\mathbf{x})D(z)/\delta_c,\ w(\mathbf{x})D(z)/\delta_c\big)/D(z)$, using the precomputed $T(u,s)$ lookup table (§3.6) evaluated at the peak's $\Psi_{ij}$ eigenvalues $v=\lambda_2-\lambda_1$, $w=2\lambda_3-\lambda_2-\lambda_1$. The one-time ODE-table precompute cost (§3.6, §5.5 Method E2) is unchanged; the per-realization lookup cost drops relative to Method E2 since only peak candidates are queried, not every cell.
    d. Process accepted candidates at this scale in descending $\delta_{R_i}$ order (largest local density first, approximating Bond & Myers/SMT's "largest predicted mass first" global ordering within a scale bin). For each: mark `Claimed[x] = True` for only the currently **unclaimed** cells within Euclidean distance $R_i$ (spherical exclusion, §3.5). Do not extend the patch outward to compensate for cells already claimed by an earlier (equal-or-larger) peak — the true patch boundary between competing peaks is set by that competition, not by a fixed radius computed in isolation.
    e. Let $V_i = \frac43\pi R_i^3/\Delta x^3$ be the nominal patch volume in cells, and $n_\mathrm{new}$ the number of cells newly marked in step d. If $n_\mathrm{new}/V_i < f_\mathrm{min}$ (discard-vs-reduce threshold, a tunable parameter — §12.5), discard the candidate: revert its cells to `Claimed = False` and do not record a halo. Otherwise record the **actual assigned mass** $M = \bar\rho_m\, n_\mathrm{new}\, \Delta x^3$ — not the nominal $\frac43\pi\bar\rho_m R_i^3$, which would overstate the mass whenever overlap occurred.

@@ -6,7 +6,7 @@ using ..GridField: compute_delta_ell!, compute_delta_ell_e2!, st_barrier, make_k
 
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
        ESPTauBarrier, ODETableBarrier
-export setup!, reset!, compute_step!, barrier_name
+export setup!, reset!, compute_step!, compute_threshold!, barrier_name
 
 """
     AbstractBarrier
@@ -26,15 +26,42 @@ Abstract type for shoreline collapse barriers. All subtypes implement:
     Reset mutable per-realization state (e.g. RNG, barrier array). Called at
     the start of each field pass inside `_shore_loop`.
 
-  compute_step!(b, field, k_mag, norm, i, sigma_arr, R) -> Union{Float32, AbstractArray{Float32,3}}
-    Return the z=0 collapse threshold for the current R step:
-      - Float32: spatially uniform threshold (applied as thr * Dz_inv per z)
-      - AbstractArray{Float32,3}: per-cell threshold (applied via shore_update_barrier! +
-        Dz_inv on CPU; `compute_pp` downloads it to CPU before the peak-scan/patch-claim
-        step, since that part is inherently CPU-sequential regardless of barrier device).
-        On the same device as `field`/`k_mag` when the barrier was `setup!` with a
-        matching `to_device` (`DeformationBarrier`/`ESPTauBarrier`); otherwise always CPU.
-    The caller (compute_frmf/compute_pp) applies the 1/D(z) redshift factor separately.
+  compute_step!(b, field, k_mag, norm, i, sigma_arr, R) -> Union{Nothing, Float32, AbstractArray{Float32,3}}
+    Called once per R step (shared across every redshift being evaluated in that step --
+    the caller may loop over several z per R without recomputing this). Two conventions,
+    depending on whether the barrier's threshold is a *homogeneous* (degree-1) function of
+    the underlying z=0 field or not:
+      - Float32 / AbstractArray{Float32,3}: the z=0 threshold (`ConstantBarrier`,
+        `STBarrier`, `DiffusingBarrier`). Homogeneous thresholds satisfy
+        threshold(z) = threshold(z=0) / D(z) exactly, so the caller applies 1/D(z) itself
+        (Float32: `shore_update!(shore, delta_R, thr/Dz)`; array: the 4-arg
+        `shore_update_barrier!(shore, delta_R, thr, 1/Dz)`, which avoids allocating a
+        scaled copy per z).
+      - `nothing`: the barrier's threshold is a *nonlinear* function of local field values
+        (`DeformationBarrier`, `ODETableBarrier`, `ESPTauBarrier` -- fractional powers of
+        eigenvalue differences, or an additive shear term). For these, `compute_step!`
+        only performs the R-dependent, z-independent work (the six-FFT Ψ_ij(x) tensor
+        computation, cached in the barrier's own scratch arrays) and returns `nothing` as
+        a signal that `compute_threshold!` must be called once per (R, z) pair to get the
+        actual threshold -- D(z) has to be folded into the nonlinear reduction itself, not
+        applied as a uniform post-hoc divisor (see `GridField.compute_delta_ell!`'s
+        docstring for the derivation of why this distinction matters physically).
+    Per-cell array thresholds run on the same device as `field`/`k_mag` when the barrier
+    was `setup!` with a matching `to_device` (`DeformationBarrier`/`ESPTauBarrier`/
+    `ODETableBarrier`); `compute_pp` downloads to CPU before the peak-scan/patch-claim
+    step, since that part is inherently CPU-sequential regardless of barrier device.
+
+  compute_threshold!(b, i, sigma_arr, R, Dz) -> AbstractArray{Float32,3}
+    Only needs a method for barriers whose `compute_step!` returns `nothing` (see above).
+    Called once per (R, z) pair, after `compute_step!` has been called for that R; uses
+    the barrier's cached per-R state (e.g. the Ψ_ij tensor) plus `Dz` = D(z) to compute
+    the actual per-cell threshold at that redshift, already including any redshift
+    scaling -- the caller does not apply any further factor. No default method is
+    provided; the caller only invokes it when `compute_step!` returned `nothing`.
+    Returns a reference to the barrier's own scratch array (e.g. `b.dell_arr`), reused
+    and overwritten on the next call -- consume the result before calling again (as the
+    R/z loop in `compute_frmf`/`compute_pp` does) or `copy()` it if a snapshot across
+    calls is needed.
 
   barrier_name(b) -> String
     Human-readable label for logging.
@@ -206,8 +233,15 @@ function compute_step!(b::DeformationBarrier, field_cpu, k_cpu, norm, i, sigma_a
     compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
                          b.work_hat, b.psi_hat, field_cpu, k_cpu,
                          b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
+    return nothing
+end
+
+# Redshift-dependent reduction (see AbstractBarrier's docstring): reuses the Ψ_ij tensor
+# cached by compute_step! above, folding Dz into the nonlinear Sandvik reduction itself
+# rather than dividing the finished array by Dz -- see compute_delta_ell!'s docstring.
+function compute_threshold!(b::DeformationBarrier, i, sigma_arr, R, Dz::Float64)
     compute_delta_ell!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
-                        b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
+                        b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor, Dz=Dz)
     return b.dell_arr
 end
 
@@ -289,8 +323,15 @@ function compute_step!(b::ODETableBarrier, field_cpu, k_cpu, norm, i, sigma_arr,
     compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
                          b.work_hat, b.psi_hat, field_cpu, k_cpu,
                          b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
+    return nothing
+end
+
+# Redshift-dependent reduction (see AbstractBarrier's docstring, and DeformationBarrier's
+# compute_threshold! above): reuses the Ψ_ij tensor cached by compute_step!, folding Dz
+# into the T_fit(u,s) lookup itself -- see compute_delta_ell_e2!'s docstring.
+function compute_threshold!(b::ODETableBarrier, i, sigma_arr, R, Dz::Float64)
     compute_delta_ell_e2!(b.dell_arr, b.psi_xx, b.psi_yy, b.psi_zz,
-                           b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor)
+                           b.psi_xy, b.psi_xz, b.psi_yz; factor=b.factor, Dz=Dz)
     return b.dell_arr
 end
 
@@ -385,8 +426,15 @@ function compute_step!(b::ESPTauBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R
     compute_psi_tensor!(b.psi_xx, b.psi_yy, b.psi_zz, b.psi_xy, b.psi_xz, b.psi_yz,
                          b.work_hat, b.psi_hat, field_cpu, k_cpu,
                          b.kx_3d, b.ky_3d, b.kz_3d, b.k_sq_3d, R, norm, b.tensor_plan)
+    return nothing
+end
+
+# Redshift-dependent reduction (see AbstractBarrier's docstring): reuses the Ψ_ij tensor
+# cached by compute_step! above -- see compute_esptau_threshold!'s docstring for why Dz
+# multiplies the shear term rather than dividing the whole result.
+function compute_threshold!(b::ESPTauBarrier, i, sigma_arr, R, Dz::Float64)
     compute_esptau_threshold!(b.thr_arr, b.psi_xx, b.psi_yy, b.psi_zz,
-                               b.psi_xy, b.psi_xz, b.psi_yz; beta=b.beta)
+                               b.psi_xy, b.psi_xz, b.psi_yz; beta=b.beta, Dz=Dz)
     return b.thr_arr
 end
 
