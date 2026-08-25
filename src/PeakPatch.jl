@@ -199,8 +199,8 @@ end
 
 """
     compute_pp(N, L, z, cosmo; n_R=30, seed=42, Nreal=1, generator=generate_field,
-               barrier=ConstantBarrier(), f_min=0.2, fftw_threads=1, to_device=identity,
-               show_progress=false, verbose=false) -> NamedTuple
+               paired=false, barrier=ConstantBarrier(), f_min=0.2, fftw_threads=1,
+               to_device=identity, show_progress=false, verbose=false) -> NamedTuple
 
 Method P (peak-patch shoreline, FRMF_project.md Section 5.5). Unlike Methods A-E
 (`compute_frmf`), which assign a trajectory to every cell independently, Method P
@@ -272,8 +272,16 @@ N=512. A unified-memory AMD APU (Radeon 8060S/gfx1151, 124 GB shared RAM+VRAM) h
 ceiling and reaches N=512 directly: P1 2.1x, P2 4.2x, P3 5.4x (n_halos_mean matching exactly
 for P1/P2; P3 differed by 5 halos out of 42879, the same Float32-threshold-crossing effect
 described above, at a correspondingly larger absolute cell count).
-No `shoreline`/`paired`/vector-`z` options (unlike `compute_frmf`) -- those extensions are
-deferred.
+No `shoreline`/vector-`z` options (unlike `compute_frmf`) -- those extensions are deferred.
+
+**Paired realizations** (Angulo & Pontzen 2016, §5B): set `paired=true` to run each
+realization as a field/anti-field pair (`generator(...; anti=true)` for the second half,
+same seed) and average the two resulting binned `n(M)` catalogs and halo counts -- mirrors
+`compute_frmf`'s `paired` convention exactly, including that `Nreal` counts *pairs* (each
+costs two full peak-scan/patch-claim passes, not one). Suppresses large-scale sample
+variance the same way; unlike `compute_frmf`, the pairing here averages the two
+realizations' independently-claimed halo catalogs post-binning, since peak-patch's
+sequential patch-claiming has no notion of averaging mid-pipeline.
 
 Returns NamedTuple: R, M (grid, same convention as compute_frmf), n, n_std (dn/dlnM
 [h^3 Mpc^-3] and its realization std), n_halos_mean (mean total catalog size per
@@ -282,6 +290,7 @@ realization, for diagnostics), A, dc, f_min, barrier_name, k_min, k_nyq.
 function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                      n_R::Int=30, seed::Int=42, Nreal::Int=1,
                      generator=generate_field,
+                     paired::Bool=false,
                      barrier::AbstractBarrier=ConstantBarrier(),
                      f_min::Float64=0.2,
                      fftw_threads::Int=1,
@@ -327,18 +336,22 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     setup!(barrier, N, L, sigma_arr; to_device=to_device)
 
     n_per     = zeros(Float64, Nreal, n_R)
-    nhalo_per = zeros(Int, Nreal)
+    nhalo_per = zeros(Float64, Nreal)
 
-    gpu_str = to_device === identity ? "cpu" : "gpu"
+    gpu_str  = to_device === identity ? "cpu" : "gpu"
+    mode_str = paired ? "paired" : "unpaired"
     println("  Running Method P (peak-patch/$(barrier_name(barrier))): N=$N, L=$L h-1 Mpc, " *
-            "Nreal=$Nreal (unpaired), z=$z, f_min=$f_min, " *
+            "Nreal=$Nreal ($mode_str), z=$z, f_min=$f_min, " *
             "jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
-    for r in 1:Nreal
-        dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
-        dh_dev = to_device(dh_cpu)
+    # One full peak-scan/patch-claim pass over an already-generated (device-resident)
+    # field: R large -> small, threshold via compute_step!/compute_threshold!, claim
+    # spherical patches, bin the resulting catalog. Returns (n(M) vector, halo count).
+    # Factored out so `paired` can run it twice (once per anti-field pair) and average
+    # the two independent catalogs, mirroring compute_frmf's paired convention.
+    function _pp_pass(dh_dev, norm, r)
         fill!(claimed, false)
         reset!(barrier, r, seed)
         masses = Float64[]
@@ -379,8 +392,22 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             end
         end
 
-        n_per[r, :]  .= bin_halo_catalog(masses, L^3, M_arr)
-        nhalo_per[r]  = length(masses)
+        return bin_halo_catalog(masses, L^3, M_arr), length(masses)
+    end
+
+    for r in 1:Nreal
+        dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
+        n_plus, nhalo_plus = _pp_pass(to_device(dh_cpu), norm, r)
+
+        if paired
+            dh_cpu2, norm2, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
+            n_minus, nhalo_minus = _pp_pass(to_device(dh_cpu2), norm2, r)
+            n_per[r, :]  .= (n_plus .+ n_minus) ./ 2
+            nhalo_per[r]  = (nhalo_plus + nhalo_minus) / 2
+        else
+            n_per[r, :]  .= n_plus
+            nhalo_per[r]  = nhalo_plus
+        end
         show_progress && next!(prog)
     end
 

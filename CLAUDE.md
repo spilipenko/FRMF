@@ -120,22 +120,34 @@ FRMF/
 │   │                                     #   (u,s) convention; the authoritative Sandvik/t_e2_fit accuracy metric
 │   ├── Compare_Stahl24.ipynb             # Comparison with Stahl et al. 2404.03244 simulations
 │   ├── Compare_Simulations.ipynb         # FRMF vs Rockstar sim catalogs: Stahl/Baldi, all shoreline barriers
-│   └── Compare_Simulations_PP.ipynb      # FRMF vs Rockstar sim catalogs: Method P1-P4 peak-patch barriers
+│   ├── Compare_Simulations_PP.ipynb      # FRMF vs Rockstar sim catalogs: Method P1-P4 peak-patch barriers
+│   └── FRMF_vs_others.ipynb              # Method P4 (the default method, see Phases table) vs simulation
+│                                         #   and analytical LV/MVJ/Grossi, 3 PNG models, snapnum 8/12
 ├── scripts/                              # Non-interactive runners for remote/HPC use
 │   ├── run_multiz.jl                     # Multi-z FRMF run; saves results via Serialization
 │   ├── benchmark.jl                      # Timing benchmark for N=256..2048
 │   ├── benchmark_pipeline.jl             # Per-step pipeline breakdown for a single realization
 │   ├── benchmark_pp_gpu.jl               # CPU vs GPU wall-time benchmark for compute_pp (Method P1/P2/P3);
 │   │                                     #   verifies GPU path reproduces CPU catalog exactly before timing
+│   ├── benchmark_deformation_reduction.jl # Isolates six-FFT tensor vs eigenvalue+polynomial reduction cost,
+│   │                                     #   CPU vs GPU, for DeformationBarrier/ODETableBarrier (Sec below)
 │   ├── make_ics.jl                       # Ginnungagap white-noise ICs: Stahl et al. and Baldi et al. setups
 │   ├── build_collapse_table.jl           # One-time T(u,s) table precompute (Sec 3.6/5.5 Method E2)
 │   ├── validate_bm96_ode.jl              # Sec 12.6 BM96 ODE solver validation report
 │   ├── compare_e_e2_p3_p4.jl             # Gaussian-IC sanity check: E vs E2 (compute_frmf) and
 │   │                                     #   P3 vs P4 (compute_pp), N=512/L=200/z=0, GPU
-│   ├── sim_compare_e2.jl                 # Extends frmf_{stahl,baldi}_full.h5 with the E2
-│   │                                     #   (odetable_orig/odetable_mod) groups, GPU
-│   └── sim_compare_p3_p4.jl              # Extends pp_{stahl,baldi}_full.h5 with the P3/P4
-│                                         #   groups, GPU
+│   ├── sim_compare_e2.jl                 # (superseded by rebuild_frmf_full.jl) originally extended
+│   │                                     #   frmf_{stahl,baldi}_full.h5 with the E2 groups only, GPU
+│   ├── sim_compare_p3_p4.jl              # (superseded by rebuild_pp_full.jl) originally extended
+│   │                                     #   pp_{stahl,baldi}_full.h5 with the P3/P4 groups only, GPU
+│   ├── rebuild_frmf_full.jl              # Full rebuild of frmf_{stahl,baldi}_full.h5, all 7 barrier
+│   │                                     #   groups, GPU throughout (2026-08-24 redshift-dependence fix)
+│   ├── rebuild_pp_full.jl                # Full rebuild of pp_{stahl,baldi}_full.h5, all 4 P1-P4 groups,
+│   │                                     #   GPU throughout (2026-08-24 redshift-dependence fix)
+│   ├── check_p2_z145.jl                  # One-off diagnostic: P2 vs simulation at z=1.45, used to confirm
+│   │                                     #   the redshift-dependence fix before the full rebuild
+│   └── frmf_vs_others_precompute.jl      # Precompute for FRMF_vs_others.ipynb: Method P4, 3 paired
+│                                         #   realizations, 3 PNG models, snapnum 8/12, GPU
 ├── results/                              # Output files from scripts (tracked in git, except
 │                                         #   results/simulations/ -- 10GB+ Rockstar catalogs, gitignored);
 │                                         #   collapse_table.h5 is the production T(u,s) table (Method E2)
@@ -245,7 +257,7 @@ The triple integral uses a log-k grid [1e-4/R, 1e4/R] (Nk=100 points) and Nmu=20
 | 5 | Complete | General running non-Gaussianity (arbitrary F(k)): `make_fnl_step`, `make_fnl_powerlaw`, `make_fnl_gaussian`; notebook phase5-running-fnl.ipynb |
 | 6 | Complete | Method B (shoreline) vs PS, n_R convergence: notebook phase6-shoreline-convergence.ipynb; barriers D-ST and D-diff implemented (`barrier=:ST` / `barrier=(:diffusing, D_B)`) |
 | Method E/E2 | Complete | Deformation-tensor (`DeformationBarrier`, Sandvik polynomial) and BM96 ODE-table (`ODETableBarrier`, `t_e2_fit`) shoreline barriers (§3.4/§3.6/§5.5); GPU-accelerated (CUDA/AMDGPU via `to_device`); production `T(u,s)` table built (`results/collapse_table.h5`, `scripts/build_collapse_table.jl`) and validated against the BM96 ODE (`notebooks/validate_bm96_ode.ipynb`, `notebooks/bm96_table_convention_comparison.ipynb`, §12.6/§12.7). Sandvik is close to unbiased for typical peaks (~2% mean error); `t_e2_fit` is more accurate still (~0.3% mean) — see §12.7 (corrected 2026-08-22: an earlier version of this comparison had a δc-normalization bug that inflated Sandvik's apparent error to a spurious "10-30%+ systematic overestimate"). E2 also validated against Stahl/Baldi Rockstar catalogs alongside E, both as original (factor=1.0) and rescaled (factor=0.84) threshold variants (`notebooks/Compare_Simulations.ipynb`, `results/frmf_{stahl,baldi}_full.h5` groups `odetable_orig`/`odetable_mod`, produced by `scripts/sim_compare_e2.jl` on GPU) — E2 tracks E closely (within a few % through the bulk of the mass range, growing to ~10-20% in the noisy few-halo high-mass tail), consistent with a Gaussian-IC E-vs-E2 sanity check at N=512/L=200/z=0 (`scripts/compare_e_e2_p3_p4.jl`, `results/compare_e_e2_p3_p4.h5`) run before committing to the full sim comparison |
-| Method P (P1-P4) | Complete | Peak-patch shoreline (`PeakPatch.jl`, `compute_pp`), restricting halo candidates to local density maxima (§5.5, §12.5); P1 (constant barrier), P2 (ESPτ), P3 (Sandvik), P4 (`ODETableBarrier`, Method E2's `t_e2_fit`) all validated against Stahl/Baldi Rockstar catalogs (`notebooks/phaseP1-peak-patch.ipynb` for P1-P3 on Gaussian ICs; `notebooks/Compare_Simulations_PP.ipynb` for all four vs simulations, `results/pp_{stahl,baldi}_full.h5` groups `P1`-`P4`; `results/peak_patch_p{1,2,3}_*.pdf`); P2/P3/P4 GPU-accelerated (`scripts/benchmark_pp_gpu.jl` for P2/P3; P4 computed on GPU via `scripts/sim_compare_p3_p4.jl` and the P3/P4 Gaussian-IC sanity run `scripts/compare_e_e2_p3_p4.jl`). P4 tracks P3 closely (same magnitude of agreement/high-mass-tail noise as E vs E2 above) and neither systematically beats the other against Stahl/Baldi at the snapshot/mass resolution available — see `Compare_Simulations_PP.ipynb`'s discussion cell |
+| Method P (P1-P4) | Complete | Peak-patch shoreline (`PeakPatch.jl`, `compute_pp`), restricting halo candidates to local density maxima (§5.5, §12.5); P1 (constant barrier), P2 (ESPτ), P3 (Sandvik), P4 (`ODETableBarrier`, Method E2's `t_e2_fit`) all validated against Stahl/Baldi Rockstar catalogs (`notebooks/phaseP1-peak-patch.ipynb` for P1-P3 on Gaussian ICs; `notebooks/Compare_Simulations_PP.ipynb` for all four vs simulations, `results/pp_{stahl,baldi}_full.h5` groups `P1`-`P4`; `results/peak_patch_p{1,2,3}_*.pdf`); P2/P3/P4 GPU-accelerated (`scripts/benchmark_pp_gpu.jl` for P2/P3; P4 computed on GPU via `scripts/sim_compare_p3_p4.jl` and the P3/P4 Gaussian-IC sanity run `scripts/compare_e_e2_p3_p4.jl`). P4 tracks P3 closely (same magnitude of agreement/high-mass-tail noise as E vs E2 above) and neither systematically beats the other against Stahl/Baldi at the snapshot/mass resolution available — see `Compare_Simulations_PP.ipynb`'s discussion cell. **P4 adopted as FRMF's default method (2026-08-25)**: after the redshift-dependence fix, P3 and P4 give nearly identical and the best-matching n_NG/n_G predictions among all barrier variants tested — see `notebooks/FRMF_vs_others.ipynb` (P4 vs Stahl fNL-step -600, Baldi tanh ±1e4, vs simulation and analytical LV/MVJ/Grossi, snapnum 8/12, 3 paired realizations). `compute_pp` gained a `paired::Bool=false` kwarg for this (previously undocumented as "deferred"), mirroring `compute_frmf`'s Angulo & Pontzen (2016) convention (`Nreal` counts pairs; each pair averages the field and its anti-field's independently-claimed halo catalogs post-binning). The `barrier` kwarg's own default is unchanged (`ConstantBarrier()`, so existing P1-specific tests/scripts keep working unless they opt in) — "default method" here is a project-level recommendation for new analysis, not a function-signature change. |
 
 ### GPU Acceleration
 

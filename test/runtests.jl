@@ -971,6 +971,38 @@ end
     @test r_z1.n_halos_mean <= r_z0.n_halos_mean
 end
 
+@testset "compute_pp: paired realizations" begin
+    N, L = 32, 100.0
+
+    # paired=true must average the "+"/anti-field catalogs, matching compute_frmf's
+    # paired convention (Nreal counts *pairs*, not individual field evaluations).
+    r_paired = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5, paired=true)
+    @test all(r_paired.n .>= 0.0)
+    @test r_paired.n_halos_mean >= 0.0
+
+    # Manually reproduce the average from the two unpaired halves and check it matches
+    # exactly (deterministic given the same seeds).
+    r_plus  = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5)
+    r_minus = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5,
+                          generator=(N,L,A,c; seed=42, anti=false) -> generate_field(N,L,A,c; seed=seed, anti=true))
+    @test r_paired.n ≈ (r_plus.n .+ r_minus.n) ./ 2
+    @test r_paired.n_halos_mean ≈ (r_plus.n_halos_mean + r_minus.n_halos_mean) / 2
+
+    # Deterministic: same seed -> same pair -> same result
+    r_paired2 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5, paired=true)
+    @test r_paired.n == r_paired2.n
+
+    # Nreal=2 paired: two pairs (4 field evaluations total), shapes/non-negativity hold
+    r_paired_n2 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=2, f_min=0.5, paired=true)
+    @test all(r_paired_n2.n .>= 0.0)
+    @test all(r_paired_n2.n_std .>= 0.0)
+
+    # Paired mode also works with the nonlinear-threshold barriers (thr === nothing path)
+    r_paired_p4 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5,
+                              paired=true, barrier=ODETableBarrier())
+    @test all(r_paired_p4.n .>= 0.0)
+end
+
 @testset "compute_psi_tensor!" begin
     using FFTW: plan_irfft, MEASURE
     N, L = 16, 100.0
