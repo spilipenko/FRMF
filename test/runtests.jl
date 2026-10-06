@@ -1,4 +1,6 @@
 using Test
+using Random
+using FFTW: rfft, irfft
 
 # Load the module from src/
 include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
@@ -274,6 +276,41 @@ end
     @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
 end
 
+@testset "zero-pad/truncate helpers: exact band-limited round trip" begin
+    # Regression test for a bug in which _zeropad_rfft dropped the ky and kz Nyquist planes
+    # instead of splitting them half to +N/2 and half to -N/2. It survived for a long time
+    # because the only checks were on sigma, which is insensitive to a few high-k planes --
+    # but it corrupted the padded field by ~5% (44% on white noise).
+    for N in (8, 16)
+        f = randn(Random.MersenneTwister(4), Float32, N, N, N)
+        X = rfft(f)
+        # 1) padding is band-limited upsampling: resampling the even points returns f
+        g = irfft(FRMF.GridField._zeropad_rfft(X, N), 2N) .* 8f0
+        @test g[1:2:end, 1:2:end, 1:2:end] ≈ f rtol=1e-5
+        # 2) truncate is the exact inverse of zeropad
+        @test FRMF.GridField._truncate_rfft(FRMF.GridField._zeropad_rfft(X, N), N) ≈ X rtol=1e-5
+    end
+end
+
+@testset "generate_fk_field: zero_pad" begin
+    N, L = 32, 500.0
+    A = normalize_amplitude(cosmo)
+    # fNL=0 must reduce to the plain Gaussian field, padded or not.
+    g, nf, _ = generate_field(N, L, A, cosmo; seed=7)
+    for zp in (false, true)
+        k0, _, _ = generate_fk_field(N, L, A, cosmo, k -> 0.0; seed=7, zero_pad=zp)
+        @test k0 ≈ g rtol=1e-4
+    end
+    # Constant F(k)=fNL must reproduce generate_ng_field at both settings. Compared in real
+    # space: the padded spectra may differ on the Nyquist planes by a non-Hermitian piece
+    # that any irfft discards, so the real field is the meaningful comparison.
+    for zp in (false, true), fNL in (100.0, 1e4)
+        a, nfa, _ = generate_fk_field(N, L, A, cosmo, k -> fNL; seed=7, zero_pad=zp)
+        b, _,   _ = generate_ng_field(N, L, A, cosmo, fNL;      seed=7, zero_pad=zp)
+        @test irfft(a, N) .* nfa ≈ irfft(b, N) .* nfa rtol=1e-4
+    end
+end
+
 @testset "Phase 3: zero-padding in generate_ng_field" begin
     N, L = 32, 500.0
     A = normalize_amplitude(cosmo)
@@ -285,7 +322,10 @@ end
     delta_pad = smooth_field(dh_ng_pad, km, 8.0, N, L)
     sigma_np  = sqrt(sum(x -> Float64(x)^2, delta_np)  / length(delta_np))
     sigma_pad = sqrt(sum(x -> Float64(x)^2, delta_pad) / length(delta_pad))
-    @test sigma_pad ≈ sigma_np rtol=0.02   # Nyquist modes zeroed by truncation → ~1% diff
+    # fNL=0 kills the quadratic term, so the padded path must reduce to the plain Gaussian
+    # pipeline exactly -- not merely to ~1%. (It used to differ by ~5% because
+    # _zeropad_rfft silently dropped the ky/kz Nyquist planes; see the round-trip testset.)
+    @test sigma_pad ≈ sigma_np rtol=1e-4
 
     # fNL≠0: output is finite and valid
     dh_pad, _, _ = generate_ng_field(N, L, A, cosmo, 100.0; seed=5, zero_pad=true)

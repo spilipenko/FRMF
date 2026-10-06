@@ -17,3 +17,6 @@
 
 # OS
 .DS_Store
+
+# Exploration / analysis scratch area -- deliberately NOT tracked in the main repo
+/exploration/

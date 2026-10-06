@@ -511,29 +511,45 @@ function smooth_field(delta_hat::Array{ComplexF32,3}, k_mag::Array{Float32,3},
     return delta_R
 end
 
-# Zero-pad rfft output from N³ → (2N)³ grid, copying low-k modes only (Nyquist excluded).
-# dim 1 (rfftfreq kx): indices 1:N÷2+1 are the only non-zero modes.
-# dim 2/3 (fftfreq ky/kz): positive 1:N÷2, negative N÷2+2:N → 2N-N÷2+2:2N.
+# Zero-pad rfft output from N³ → (2N)³ grid (band-limited upsampling).
+# Per-dimension (source range, destination range, weight) tables shared by _zeropad_rfft and
+# _truncate_rfft.
+#
+# Zero-padding to (2N)^3 is band-limited upsampling, and the Nyquist plane needs care: on the
+# N grid a single coefficient stands for BOTH +N/2 and -N/2 (they are indistinguishable at
+# integer samples), but on the 2N grid they are separate modes. Sending the whole coefficient
+# to one of them leaves the upsampled field complex at the half-integer points, and dropping
+# it loses that plane's power outright. The fix is the standard split: half to +N/2 and half
+# to -N/2. Dim 1 is the rfft dim, where only +N/2 is stored and the -N/2 half is supplied
+# implicitly by Hermitian symmetry, so it just carries the 1/2. Dims 2 and 3 use fftfreq
+# order, where index n+1 is -N/2 and the mirror +N/2 slot must be filled explicitly.
+#
+# _truncate_rfft is the exact inverse: the N-grid Nyquist slot gathers both halves back
+# (weight 1 from each of +-N/2 in dims 2/3, weight 2 from the single stored +N/2 in dim 1).
+# Verified by round trip in test/runtests.jl -- upsampling then resampling the even points
+# returns the original field, and truncate(zeropad(X)) == X, both to Float32 precision.
+_ZP_DIM1(N)  = ((1:N÷2, 1:N÷2, 1.0f0), (N÷2+1:N÷2+1, N÷2+1:N÷2+1, 0.5f0))
+_ZP_DIM23(N) = ((1:N÷2, 1:N÷2, 1.0f0), (N÷2+2:N, 2N-N÷2+2:2N, 1.0f0),
+                (N÷2+1:N÷2+1, N÷2+1:N÷2+1, 0.5f0), (N÷2+1:N÷2+1, 2N-N÷2+1:2N-N÷2+1, 0.5f0))
+_TR_DIM1(N)  = ((1:N÷2, 1:N÷2, 1.0f0), (N÷2+1:N÷2+1, N÷2+1:N÷2+1, 2.0f0))
+_TR_DIM23(N) = ((1:N÷2, 1:N÷2, 1.0f0), (N÷2+2:N, 2N-N÷2+2:2N, 1.0f0),
+                (N÷2+1:N÷2+1, N÷2+1:N÷2+1, 1.0f0), (N÷2+1:N÷2+1, 2N-N÷2+1:2N-N÷2+1, 1.0f0))
+
 function _zeropad_rfft(X::Array{ComplexF32,3}, N::Int)
-    n = N ÷ 2
     M = 2N
     Y = zeros(ComplexF32, N+1, M, M)   # N+1 = M÷2+1 as required by irfft(_, M)
-    Y[1:n+1, 1:n,       1:n      ] .= X[1:n+1, 1:n,   1:n  ]
-    Y[1:n+1, 1:n,       M-n+2:M  ] .= X[1:n+1, 1:n,   n+2:N]
-    Y[1:n+1, M-n+2:M,   1:n      ] .= X[1:n+1, n+2:N, 1:n  ]
-    Y[1:n+1, M-n+2:M,   M-n+2:M  ] .= X[1:n+1, n+2:N, n+2:N]
+    for (s1, t1, w1) in _ZP_DIM1(N), (s2, t2, w2) in _ZP_DIM23(N), (s3, t3, w3) in _ZP_DIM23(N)
+        @views Y[t1, t2, t3] .+= (w1 * w2 * w3) .* X[s1, s2, s3]
+    end
     return Y
 end
 
 # Truncate rfft output from (2N)³ → N³ grid (reverse of _zeropad_rfft).
 function _truncate_rfft(Y::Array{ComplexF32,3}, N::Int)
-    n = N ÷ 2
-    M = 2N
-    X = zeros(ComplexF32, n+1, N, N)
-    X[1:n+1, 1:n,   1:n  ] .= Y[1:n+1, 1:n,       1:n      ]
-    X[1:n+1, 1:n,   n+2:N] .= Y[1:n+1, 1:n,       M-n+2:M  ]
-    X[1:n+1, n+2:N, 1:n  ] .= Y[1:n+1, M-n+2:M,   1:n      ]
-    X[1:n+1, n+2:N, n+2:N] .= Y[1:n+1, M-n+2:M,   M-n+2:M  ]
+    X = zeros(ComplexF32, N÷2+1, N, N)
+    for (t1, s1, w1) in _TR_DIM1(N), (t2, s2, w2) in _TR_DIM23(N), (t3, s3, w3) in _TR_DIM23(N)
+        @views X[t1, t2, t3] .+= (w1 * w2 * w3) .* Y[s1, s2, s3]
+    end
     return X
 end
 
@@ -756,7 +772,7 @@ function shore_update!(shore::Array{Bool,3}, delta_R::Array{Float32,3}, threshol
 end
 
 """
-    generate_fk_field(N, L, A, cosmo, F; seed=42, anti=false) -> (delta_hat, norm_factor, k_mag)
+    generate_fk_field(N, L, A, cosmo, F; seed=42, anti=false, zero_pad=false) -> (delta_hat, norm_factor, k_mag)
 
 Non-Gaussian density field for scale-dependent f_NL(k) = F(k).
 F is any callable k -> Float64 (k in h Mpc⁻¹); use `make_fnl_tanh` for the Baldi tanh model.
@@ -770,9 +786,20 @@ Pipeline (Phase 4 / Phase 5):
   6. delta_hat(k) = M(k) * FFT[Phi_NG](k) / norm_factor
 
 For constant F(k) = fNL this is algebraically equivalent to generate_ng_field.
+
+Set `zero_pad=true` to zero-pad φ̂_G to a (2N)³ grid before the real-space squaring, then
+truncate back — the same aliasing control `generate_ng_field` offers, at 8× memory and ~8×
+compute for the NG correction step. φ_G² has support out to 2k_Nyq, so on the bare N grid
+that excess folds back onto resolved modes; padding gives φ_G² a grid that represents it
+exactly. Only step 2 needs padding: the linear φ_G is band-limited to the N grid by
+construction, so it carries no aliasing of its own. F(k) is applied after truncation, which
+is exact — zero-padding leaves the box size (and hence every retained mode's k) unchanged.
+
+Memory: the padded step holds several (2N)³ arrays, ~60 GiB at N=768 and ~128 GiB at
+N=1024 — the latter does not fit in 124 GB.
 """
 function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
-                            seed::Int=42, anti::Bool=false)
+                            seed::Int=42, anti::Bool=false, zero_pad::Bool=false)
     rng = MersenneTwister(seed)
     eta = randn(rng, Float32, N, N, N)
     eta_hat = rfft(eta)
@@ -804,9 +831,23 @@ function generate_fk_field(N::Int, L::Float64, A::Float64, cosmo, F;
     phi_G .*= norm_factor
 
     # Step 3/4: phi_corr_hat(k) = F(k) * FFT[phi_G^2], then IFFT and subtract mean.
-    # eta (N^3 Float32) is no longer needed after rfft(eta) above; reuse as squaring buffer.
-    eta .= phi_G .* phi_G
-    phi_corr_hat = rfft(eta)
+    if zero_pad
+        # Square on a (2N)^3 grid, where phi_G^2 is represented exactly, then truncate back.
+        # irfft on the 2N grid divides by (2N)^3 = 8N^3, hence the 8*norm_factor; the matching
+        # rfft sums over 8x as many points, hence the /8 on the way back to N-grid convention
+        # (same bookkeeping as generate_ng_field's padded branch).
+        phi_G_pad = irfft(_zeropad_rfft(phi_hat, N), 2N)
+        phi_G_pad .*= 8f0 * norm_factor
+        phi_G_pad .= phi_G_pad .* phi_G_pad
+        phi_corr_hat = _truncate_rfft(rfft(phi_G_pad), N)
+        phi_corr_hat ./= 8f0
+        phi_G_pad = nothing          # free ~2 x (2N)^3 before the N-grid work resumes
+        GC.gc()
+    else
+        # eta (N^3 Float32) is no longer needed after rfft(eta) above; reuse as squaring buffer.
+        eta .= phi_G .* phi_G
+        phi_corr_hat = rfft(eta)
+    end
     @inbounds Threads.@threads :static for i in 1:length(k_mag)
         k = Float64(k_mag[i])
         phi_corr_hat[i] = k == 0.0 ? zero(ComplexF32) :
