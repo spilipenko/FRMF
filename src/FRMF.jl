@@ -24,9 +24,10 @@ using .PeakPatch
 using .NonGaussian
 using .ICs
 
-export CosmologyParams, planck2015, rho_bar_m, hubble_E
+export CosmologyParams, planck2015, rho_bar_m, hubble_E, with_pk_table
 export transfer_function, tophat_window, power_spectrum, sigma_R,
-       normalize_amplitude, sigma_R_deriv_lnM, sigma_R_box, poisson_kernel
+       normalize_amplitude, sigma_R_deriv_lnM, sigma_R_box, poisson_kernel,
+       PkTable, load_pk_table, save_pk_table
 export growth_factor, delta_c
 export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box, smt_hmf
 export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_into!,

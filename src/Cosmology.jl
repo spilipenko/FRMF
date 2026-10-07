@@ -1,9 +1,29 @@
 module Cosmology
 
-export CosmologyParams, planck2015, rho_bar_m, hubble_E
+export CosmologyParams, planck2015, rho_bar_m, hubble_E, AbstractPkTable, with_pk_table
+
+"""
+    AbstractPkTable
+
+Supertype for a tabulated linear power spectrum attached to a `CosmologyParams`.
+The concrete type (`PowerSpectrum.PkTable`) and all its logic live in `PowerSpectrum.jl`;
+only this declaration is here, so that `CosmologyParams` can hold one without `Cosmology`
+depending on `PowerSpectrum` (the include order is Cosmology first).
+"""
+abstract type AbstractPkTable end
 
 """
 Cosmological parameters struct. All distances in h⁻¹ Mpc, masses in h⁻¹ M⊙.
+
+`pk_table` selects where the linear power spectrum comes from:
+  `nothing` (default) -- the analytic BBKS transfer function, as before;
+  a `PkTable`        -- an interpolated tabulated P(k) (see `load_pk_table`).
+Everything downstream (`sigma_R`, `normalize_amplitude`, field generation, `poisson_kernel`)
+reads the spectrum through `power_spectrum_unnorm`/`transfer_function`, so attaching a table
+here switches the whole pipeline over with no other changes. The table's absolute
+normalization is irrelevant: `normalize_amplitude` rescales to σ₈ regardless, so only its
+shape matters (which is also why a z=99 table can be used for a z=0 spectrum -- linear
+growth is scale-independent).
 """
 struct CosmologyParams
     Omega_m::Float64    # matter density parameter
@@ -12,7 +32,19 @@ struct CosmologyParams
     n_s::Float64        # primordial spectral index
     sigma8::Float64     # RMS linear fluctuation at 8 h⁻¹ Mpc
     Delta_c::Float64    # spherical collapse threshold (EdS value)
+    pk_table::Union{Nothing,AbstractPkTable}
 end
+
+# Keep the 6-argument positional form working everywhere it is already used.
+CosmologyParams(Om, Ob, h, ns, s8, Dc) = CosmologyParams(Om, Ob, h, ns, s8, Dc, nothing)
+
+"""
+    with_pk_table(cosmo, table) -> CosmologyParams
+
+Copy of `cosmo` with a tabulated power spectrum attached (or `nothing` to go back to BBKS).
+"""
+with_pk_table(cosmo::CosmologyParams, table) = CosmologyParams(
+    cosmo.Omega_m, cosmo.Omega_b, cosmo.h, cosmo.n_s, cosmo.sigma8, cosmo.Delta_c, table)
 
 """
     planck2015() -> CosmologyParams

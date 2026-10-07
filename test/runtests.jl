@@ -276,6 +276,61 @@ end
     @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
 end
 
+@testset "PkTable: tabulated P(k) round-trips the analytic BBKS spectrum" begin
+    c0 = planck2015()
+    # Tabulate analytic BBKS on the same range/resolution as results/Planck_z99.dat,
+    # write it through the file format, read it back, and compare the two pipelines.
+    ks = exp.(range(log(1e-4), log(1.1e4), length=928))
+    Ps = [FRMF.PowerSpectrum.power_spectrum_unnorm(k, c0) for k in ks]
+    n_high = (log(Ps[end]) - log(Ps[end-1])) / (log(ks[end]) - log(ks[end-1]))
+    path = tempname() * ".dat"
+    save_pk_table(path, ks, Ps; n_s_prim=c0.n_s, n_high=n_high)
+
+    tb = load_pk_table(path)
+    @test length(tb.lnk) == 928
+    @test tb.n_s_prim ≈ c0.n_s
+    @test tb.n_high ≈ n_high
+    ct = with_pk_table(c0, tb)
+
+    # In-range P(k): limited only by log-log interpolation on 928 points.
+    for k in (1e-3, 1e-2, 0.05, 0.1, 0.5, 1.0, 5.0, 50.0, 500.0)
+        @test FRMF.PowerSpectrum.power_spectrum_unnorm(k, ct) ≈
+              FRMF.PowerSpectrum.power_spectrum_unnorm(k, c0) rtol=1e-3
+    end
+    # T(k) must tend to 1 below the table, by construction of the lnT0 anchor.
+    @test transfer_function(1e-5, ct) ≈ 1.0 rtol=1e-6
+    # Power-law extrapolation on both sides stays close to the analytic continuation.
+    @test FRMF.PowerSpectrum.power_spectrum_unnorm(1e-5, ct) ≈
+          FRMF.PowerSpectrum.power_spectrum_unnorm(1e-5, c0) rtol=1e-2
+    @test FRMF.PowerSpectrum.power_spectrum_unnorm(5e4, ct) ≈
+          FRMF.PowerSpectrum.power_spectrum_unnorm(5e4, c0) rtol=5e-2
+
+    # Derived quantities: these are what the rest of FRMF actually consumes.
+    A0, At = normalize_amplitude(c0), normalize_amplitude(ct)
+    @test At ≈ A0 rtol=1e-3
+    for R in (0.5, 2.0, 8.0, 20.0)
+        @test sigma_R(R, At, ct) ≈ sigma_R(R, A0, c0) rtol=1e-3
+    end
+    @test sigma_R(8.0, At, ct) ≈ c0.sigma8 rtol=1e-6   # normalization still lands on σ₈
+    rm(path; force=true)
+end
+
+@testset "PkTable: the real Planck_z99.dat loads and behaves sanely" begin
+    f = joinpath(@__DIR__, "..", "results", "Planck_z99.dat")
+    if isfile(f)
+        tb = load_pk_table(f)
+        @test length(tb.lnk) == 928
+        @test issorted(tb.lnk)
+        c = with_pk_table(planck2015(), tb)
+        A = normalize_amplitude(c)
+        @test sigma_R(8.0, A, c) ≈ c.sigma8 rtol=1e-6
+        @test transfer_function(1e-6, c) ≈ 1.0 rtol=1e-6
+        # σ(R) must fall monotonically with R for any sane spectrum
+        s = [sigma_R(R, A, c) for R in (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)]
+        @test all(diff(s) .< 0)
+    end
+end
+
 @testset "zero-pad/truncate helpers: exact band-limited round trip" begin
     # Regression test for a bug in which _zeropad_rfft dropped the ky and kz Nyquist planes
     # instead of splitting them half to +N/2 and half to -N/2. It survived for a long time

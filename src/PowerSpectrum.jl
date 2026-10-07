@@ -1,11 +1,107 @@
 module PowerSpectrum
 
 using QuadGK
-using ..Cosmology: CosmologyParams
+using Printf: @printf
+using ..Cosmology: CosmologyParams, AbstractPkTable
 
 export transfer_function, tophat_window, power_spectrum_unnorm,
        sigma_R, normalize_amplitude, power_spectrum, sigma_R_deriv_lnM,
-       sigma_R_box, poisson_kernel
+       sigma_R_box, poisson_kernel,
+       PkTable, load_pk_table, save_pk_table
+
+"""
+    PkTable
+
+Tabulated linear power spectrum, interpolated log-log in k.
+
+Outside the tabulated range the spectrum is continued as a power law, anchored to the
+nearest tabulated endpoint:
+  k < k_first :  P ∝ k^n_s_prim   (the primordial spectrum; T(k) → const)
+  k > k_last  :  P ∝ k^n_high
+Both indices come from the file header, not from `CosmologyParams`, since they describe
+the table itself.
+
+Only the *shape* is used: `normalize_amplitude` rescales to σ₈, so the table's absolute
+amplitude (and hence the redshift it was tabulated at) does not matter.
+"""
+struct PkTable <: AbstractPkTable
+    lnk::Vector{Float64}      # ascending
+    lnP::Vector{Float64}
+    n_s_prim::Float64         # low-k (primordial) slope
+    n_high::Float64           # high-k slope
+    lnT0::Float64             # ln of P/k^n_s_prim at the first point; makes T(k→0) = 1
+end
+
+"""
+    load_pk_table(path) -> PkTable
+
+Read a two-column `k  P(k)` table. The first line is a comment whose three numbers are the
+number of data rows, the primordial spectral index (used to extrapolate below k_first), and
+the high-k power index (used above k_last), e.g.
+
+    #  928 0.961 -3.0
+
+k in h Mpc⁻¹. Rows must be ascending in k; P must be positive (the interpolation is log-log).
+"""
+function load_pk_table(path::AbstractString)
+    lines = readlines(path)
+    isempty(lines) && error("empty power spectrum file: $path")
+    hdr = split(replace(first(lines), "#" => " "))
+    length(hdr) >= 3 || error("header of $path must hold: nrows n_s_primordial n_high")
+    nrows   = parse(Int, hdr[1])
+    n_prim  = parse(Float64, hdr[2])
+    n_high  = parse(Float64, hdr[3])
+
+    ks = Float64[]; Ps = Float64[]
+    for line in Iterators.drop(lines, 1)
+        (isempty(strip(line)) || startswith(strip(line), "#")) && continue
+        f = split(line)
+        length(f) >= 2 || continue
+        push!(ks, parse(Float64, f[1])); push!(Ps, parse(Float64, f[2]))
+    end
+    length(ks) == nrows ||
+        @warn "header of $path declares $nrows rows but $(length(ks)) were read; using what was read"
+    length(ks) >= 2 || error("need at least two rows in $path")
+    issorted(ks) || error("k column of $path must be ascending")
+    all(>(0), ks) && all(>(0), Ps) || error("k and P must be positive in $path (log-log interpolation)")
+
+    lnk = log.(ks); lnP = log.(Ps)
+    # T(k) = sqrt(P(k) / (C k^n_prim)) with C fixed by the first point, so that T -> 1 across
+    # the primordial-extrapolation region where P ∝ k^n_prim exactly.
+    lnT0 = lnP[1] - n_prim * lnk[1]
+    PkTable(lnk, lnP, n_prim, n_high, lnT0)
+end
+
+"""
+    save_pk_table(path, ks, Ps; n_s_prim, n_high)
+
+Write `ks`/`Ps` in the same format `load_pk_table` reads. Used to round-trip an analytic
+spectrum through the file format as a correctness check (see test/runtests.jl).
+"""
+function save_pk_table(path::AbstractString, ks::AbstractVector, Ps::AbstractVector;
+                       n_s_prim::Float64, n_high::Float64)
+    length(ks) == length(Ps) || error("ks and Ps must have equal length")
+    open(path, "w") do io
+        println(io, "# ", length(ks), " ", n_s_prim, " ", n_high)
+        for (k, P) in zip(ks, Ps)
+            @printf(io, "   %14.5E %14.5E\n", k, P)
+        end
+    end
+    return path
+end
+
+# Log-log linear interpolation with power-law extrapolation outside the table.
+function _table_lnP(tb::PkTable, lnk::Float64)
+    if lnk <= tb.lnk[1]
+        return tb.lnP[1] + tb.n_s_prim * (lnk - tb.lnk[1])
+    elseif lnk >= tb.lnk[end]
+        return tb.lnP[end] + tb.n_high * (lnk - tb.lnk[end])
+    end
+    j = searchsortedlast(tb.lnk, lnk)
+    j = clamp(j, 1, length(tb.lnk) - 1)
+    w = (lnk - tb.lnk[j]) / (tb.lnk[j+1] - tb.lnk[j])
+    return tb.lnP[j] * (1 - w) + tb.lnP[j+1] * w
+end
 
 """
     transfer_function(k, cosmo) -> Float64
@@ -13,6 +109,13 @@ export transfer_function, tophat_window, power_spectrum_unnorm,
 BBKS (1986) CDM transfer function. k in h Mpc⁻¹.
 """
 function transfer_function(k::Float64, cosmo::CosmologyParams)
+    # With a tabulated spectrum, T is whatever the table implies:
+    # P(k) = C k^n_prim T²(k), with C fixed so T → 1 below the first tabulated k.
+    tb = cosmo.pk_table
+    if tb isa PkTable
+        lnk = log(k)
+        return exp(0.5 * (_table_lnP(tb, lnk) - tb.lnT0 - tb.n_s_prim * lnk))
+    end
     # q uses k in Mpc⁻¹, so k * h converts from h Mpc⁻¹ to Mpc⁻¹
     q = (k * cosmo.h) / (cosmo.Omega_m * cosmo.h^2)  # = k / (Omega_m * h)
     x = 2.34 * q
@@ -41,6 +144,8 @@ end
 Unnormalized linear power spectrum P(k) ∝ k^n_s T²(k). k in h Mpc⁻¹.
 """
 function power_spectrum_unnorm(k::Float64, cosmo::CosmologyParams)
+    tb = cosmo.pk_table
+    tb isa PkTable && return exp(_table_lnP(tb, log(k)))
     T = transfer_function(k, cosmo)
     return k^cosmo.n_s * T^2
 end
