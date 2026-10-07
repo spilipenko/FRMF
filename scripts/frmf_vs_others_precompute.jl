@@ -51,15 +51,15 @@ function save_pp_result(dest, r::NamedTuple)
         if v isa AbstractArray
             dest[String(k)] = v
         else
-            attributes(dest)[String(k)] = v
+            HDF5.attributes(dest)[String(k)] = v
         end
     end
 end
 
 z_arr, L_stahl = h5open(joinpath(resultsdir, "sim_mf.h5"), "r") do f
-    read(f["stahl_gaussian"]["z"]), read(attributes(f["stahl_gaussian"])["L"])
+    read(f["stahl_gaussian"]["z"]), read(HDF5.attributes(f["stahl_gaussian"])["L"])
 end
-L_baldi = h5open(f -> read(attributes(f["baldi_gaussian"])["L"]), joinpath(resultsdir, "sim_mf.h5"), "r")
+L_baldi = h5open(f -> read(HDF5.attributes(f["baldi_gaussian"])["L"]), joinpath(resultsdir, "sim_mf.h5"), "r")
 println("z_arr = ", z_arr, "  L_stahl = ", L_stahl, "  L_baldi = ", L_baldi)
 
 F_m600   = make_fnl_step(-600.0)

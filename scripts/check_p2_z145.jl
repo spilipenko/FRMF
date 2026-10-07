@@ -42,7 +42,7 @@ cosmo = planck2015()
 resultsdir = joinpath(@__DIR__, "..", "results")
 z_arr, M_sim, n_sim, L_stahl = h5open(joinpath(resultsdir, "sim_mf.h5"), "r") do f
     g = f["stahl_gaussian"]
-    read(g["z"]), read(g["M"]), read(g["n"]), read(attributes(g)["L"])
+    read(g["z"]), read(g["M"]), read(g["n"]), read(HDF5.attributes(g)["L"])
 end
 iz = 4   # snap8 -> z = 1.4518 (matches scripts/sim_compare_p3_p4.jl's snap_ids/snapnums mapping)
 z_run = z_arr[iz]
@@ -71,7 +71,7 @@ h5open(joinpath(resultsdir, "check_p2_z145.h5"), "w") do f
     f["M"] = r.M
     f["n_P2_fixed"] = r.n
     f["n_sim"] = n_sim[:, iz]
-    attributes(f)["z"] = z_run
-    attributes(f)["n_halos_mean"] = r.n_halos_mean
+    HDF5.attributes(f)["z"] = z_run
+    HDF5.attributes(f)["n_halos_mean"] = r.n_halos_mean
 end
 println("saved -> results/check_p2_z145.h5")

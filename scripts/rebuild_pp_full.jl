@@ -61,7 +61,7 @@ function save_pp_result(dest, r::NamedTuple)
         if v isa AbstractArray
             dest[String(k)] = v
         else
-            attributes(dest)[String(k)] = v
+            HDF5.attributes(dest)[String(k)] = v
         end
     end
 end
@@ -93,7 +93,7 @@ function run_box(h5path, z_arr, L_run, variant_generators)
 end
 
 z_arr, L_stahl = h5open(joinpath(resultsdir, "sim_mf.h5"), "r") do f
-    read(f["stahl_gaussian"]["z"]), read(attributes(f["stahl_gaussian"])["L"])
+    read(f["stahl_gaussian"]["z"]), read(HDF5.attributes(f["stahl_gaussian"])["L"])
 end
 println("z_arr = ", z_arr, "  L_stahl = ", L_stahl)
 
@@ -106,7 +106,7 @@ variant_generators_stahl = [("gaussian", generate_field), ("m300", gen_m300), ("
 println("\n===== Stahl et al. box (L=$L_stahl) =====")
 run_box(joinpath(resultsdir, "pp_stahl_full.h5"), z_arr, L_stahl, variant_generators_stahl)
 
-L_baldi = h5open(f -> read(attributes(f["baldi_gaussian"])["L"]), joinpath(resultsdir, "sim_mf.h5"), "r")
+L_baldi = h5open(f -> read(HDF5.attributes(f["baldi_gaussian"])["L"]), joinpath(resultsdir, "sim_mf.h5"), "r")
 F_p1e4 = make_fnl_tanh(1e4, 10.0, cosmo; k0_Mpc=0.05)
 gen_p1e4 = (N,L,A,c; seed=42, anti=false) -> generate_fk_field(N,L,A,c,F_p1e4; seed=seed, anti=anti)
 F_m1e4 = make_fnl_tanh(-1e4, -10.0, cosmo; k0_Mpc=0.05)
