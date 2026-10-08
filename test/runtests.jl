@@ -316,19 +316,20 @@ end
 end
 
 @testset "PkTable: the real Planck_z99.dat loads and behaves sanely" begin
+    # The table is tracked in the repo, so its absence is a failure rather than a reason
+    # to skip -- an `isfile` guard here would silently drop the assertions below.
     f = joinpath(@__DIR__, "..", "results", "Planck_z99.dat")
-    if isfile(f)
-        tb = load_pk_table(f)
-        @test length(tb.lnk) == 928
-        @test issorted(tb.lnk)
-        c = with_pk_table(planck2015(), tb)
-        A = normalize_amplitude(c)
-        @test sigma_R(8.0, A, c) ≈ c.sigma8 rtol=1e-6
-        @test transfer_function(1e-6, c) ≈ 1.0 rtol=1e-6
-        # σ(R) must fall monotonically with R for any sane spectrum
-        s = [sigma_R(R, A, c) for R in (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)]
-        @test all(diff(s) .< 0)
-    end
+    @test isfile(f)
+    tb = load_pk_table(f)
+    @test length(tb.lnk) == 928
+    @test issorted(tb.lnk)
+    c = with_pk_table(planck2015(), tb)
+    A = normalize_amplitude(c)
+    @test sigma_R(8.0, A, c) ≈ c.sigma8 rtol=1e-6
+    @test transfer_function(1e-6, c) ≈ 1.0 rtol=1e-6
+    # σ(R) must fall monotonically with R for any sane spectrum
+    s = [sigma_R(R, A, c) for R in (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)]
+    @test all(diff(s) .< 0)
 end
 
 @testset "zero-pad/truncate helpers: exact band-limited round trip" begin
