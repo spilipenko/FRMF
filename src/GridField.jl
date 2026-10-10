@@ -343,20 +343,37 @@ Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FR
 gamma=0 simplification -- see FRMF_project.md Section 3.5 "ESPtau shear scalar" and
 `Barrier.ESPTauBarrier`'s docstring for the derivation):
 
-  B(x) = Delta_c/Dz + beta*sqrt(3/2) * Dz * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
+  B(x) = Delta_c/Dz + beta*sqrt(3/2) * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
 
 where Psibar_ij = Psi_ij - (delta/3) delta_ij is the traceless part of the deformation
 tensor (computed from the z=0-extrapolated field passed in) and delta = psi_xx+psi_yy+psi_zz
 (trace identity, Section 3.4 -- no separate delta_R array needed). Delta_c = 1.686 is the
 fixed EdS constant and `Dz` = D(z) is the linear growth factor at the redshift being
-evaluated (default 1.0 = z=0, reducing to the original z-independent formula). `Dz`
-multiplies the shear term (not just divides the whole expression) for the same reason
-given in `compute_delta_ell!`'s docstring: `tr[Psibar^2]` is built from the z=0-extrapolated
-psi components, so its *physical* value at redshift z is `Dz^2 * tr[Psibar^2]`, and
-`sqrt(...)` of that carries one power of `Dz`, not `1/Dz`. An earlier version of this
-function applied only a whole-array `1/D(z)` division at the call site, which was correct
-at Dz=1 but wrong at any other z -- it inflated the shear term by `1/Dz^2` relative to the
-correct scaling, oversuppressing the mass function at z>0.
+evaluated (default 1.0 = z=0).
+
+**Why `Dz` appears on the Delta_c term only, unlike `compute_delta_ell!`** (fixed
+2026-10-10; this is the subtle one). The physical barrier at redshift z is
+
+  B_phys = Delta_c + beta*sqrt(3/2) * tau_phys,   tau_phys = Dz * tau_0
+
+since `tr[Psibar^2]` is built from z=0-extrapolated components and grows linearly. But the
+caller compares B against the **z=0** field delta_R, not against the physical field, so the
+whole barrier must be converted to z=0 units by dividing by Dz:
+
+  B = B_phys / Dz = Delta_c/Dz + beta*sqrt(3/2) * tau_0
+
+and the `Dz` on the shear term cancels, **because that term is linear (degree 1) in the
+field**. A previous version divided only Delta_c by Dz while leaving the shear term at its
+physical value `Dz * tau_0`, i.e. the two terms of the same barrier were carried in
+different units; the shear term was then too small by a factor Dz (2.0x at z=1.5, 4.7x at
+z=5), lowering the barrier and inflating the high-z mass function.
+
+This is exactly the opposite of `compute_delta_ell!`/`compute_delta_ell_e2!`, where the
+shape terms go as `x^1.3557` and so are NOT homogeneous of degree 1 -- there the `Dz`
+inside genuinely survives the `1/Dz` outside. The 2026-08-24 redshift fix was about that
+non-homogeneity, and the same edit was applied here, where it should have been a no-op.
+Before the fix the error happened to cancel most of Method P's own redshift drift, which
+made P2 look misleadingly well-behaved in `scripts/drift_mechanism_tests.jl`.
 
 tr[Psibar^2] is clamped to >= 0 before the sqrt to guard against floating-point
 round-off in the near-isotropic (spherical) limit, where it should be exactly zero.
@@ -374,7 +391,7 @@ function compute_esptau_threshold!(thr::Array{Float32,3},
         tr_psi2 = psi_xx[i]^2 + psi_yy[i]^2 + psi_zz[i]^2 +
                   2f0 * (psi_xy[i]^2 + psi_xz[i]^2 + psi_yz[i]^2)
         tr_psibar2 = max(tr_psi2 - delta^2 / 3f0, 0f0)
-        thr[i] = Δc/Dz32 + c * Dz32 * sqrt(tr_psibar2)
+        thr[i] = Δc/Dz32 + c * sqrt(tr_psibar2)
     end
 end
 
@@ -389,7 +406,7 @@ function compute_esptau_threshold!(thr::AbstractArray,
     c  = Float32(beta * sqrt(1.5))
     Δc = 1.686f0
     Dz32 = Float32(Dz)
-    @. thr = Δc/Dz32 + c * Dz32 * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
+    @. thr = Δc/Dz32 + c * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
                                 2f0*(psi_xy^2 + psi_xz^2 + psi_yz^2) -
                                 (psi_xx + psi_yy + psi_zz)^2 / 3f0, 0f0))
 end

@@ -276,6 +276,30 @@ end
     @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
 end
 
+@testset "ESPtau barrier: the linear shear term carries no D(z)" begin
+    # The physical barrier is B_phys = Delta_c + c*tau_phys with tau_phys = Dz*tau_0, and the
+    # caller compares it against the z=0 field, so B = B_phys/Dz = Delta_c/Dz + c*tau_0 --
+    # the Dz CANCELS on the shear term because it is linear in the field. (Contrast
+    # compute_delta_ell!, whose x^1.3557 shape terms are not degree 1 and do keep it.)
+    N = 8
+    rng = Random.MersenneTwister(11)
+    pxx, pyy, pzz = randn(rng, Float32, N,N,N), randn(rng, Float32, N,N,N), randn(rng, Float32, N,N,N)
+    pxy, pxz, pyz = randn(rng, Float32, N,N,N), randn(rng, Float32, N,N,N), randn(rng, Float32, N,N,N)
+    thr1 = Array{Float32}(undef, N,N,N); thrD = similar(thr1)
+    compute_esptau_threshold!(thr1, pxx,pyy,pzz,pxy,pxz,pyz; beta=0.5, Dz=1.0)
+    for Dz in (0.5, 0.21)
+        compute_esptau_threshold!(thrD, pxx,pyy,pzz,pxy,pxz,pyz; beta=0.5, Dz=Dz)
+        # Only the Delta_c piece may move; the shear piece must be identical at every Dz.
+        shear1 = thr1 .- 1.686f0
+        shearD = thrD .- Float32(1.686/Dz)
+        @test maximum(abs.(shearD .- shear1)) < 1e-4 * maximum(abs.(shear1))
+    end
+    # Spherical cells (traceless part zero) must give exactly Delta_c/Dz.
+    z3 = zeros(Float32, 2,2,2); o3 = fill(2.0f0, 2,2,2); out = similar(z3)
+    compute_esptau_threshold!(out, o3,o3,o3,z3,z3,z3; beta=0.5, Dz=0.3)
+    @test all(x -> isapprox(x, Float32(1.686/0.3); rtol=1e-5), out)
+end
+
 @testset "PkTable: tabulated P(k) round-trips the analytic BBKS spectrum" begin
     c0 = planck2015()
     # Tabulate analytic BBKS on the same range/resolution as results/Planck_z99.dat,
