@@ -77,3 +77,49 @@ peak-patch deficit.
 
 See gaussian_fnu_collapse.pdf -- the FRMF panel's curves are visibly offset from each other
 where they overlap, while the simulation and SMT panels lie on top of one another.
+
+
+(e) Code audit: the Gaussian and non-Gaussian paths do equivalent things
+--------------------------------------------------------------------------
+- generate_fk_field with F(k)=0 reduces to generate_field: max relative difference
+  2e-6 (N=64) to 1e-5 (N=256) in real space, sigma identical to 7 digits. The residual
+  is Float32 LUT round-off plus one extra irfft/rfft round trip, nothing more.
+  Algebraically the reduction is exact: delta = M(k) FFT[phi_G]/norm with
+  phi_G = IFFT[eta_hat sqrt(P)/M] norm, so the M(k) factors cancel.
+- Both draw the same white noise from the same seed (verified: identical eta arrays).
+- ng_whitenoise inverts the Gaussian path to sigma(wn) = 1.0002-1.0007, and correctly
+  does NOT return unit variance for a NG field (1.22-1.34), since f_NL phi^2 is real power.
+- PeakPatch.jl contains ZERO branches on Gaussianity: no occurrence of fnl, f_NL,
+  generate_fk, generate_ng or gaussian anywhere in the file. compute_pp only ever sees
+  an opaque `generator`, so the P4 machinery is byte-identical for both cases.
+
+So no Gaussian-vs-NG asymmetry exists. This also explains why the NG/Gaussian RATIO is
+far more accurate than either mass function alone: a P4 defect that is common to both
+cancels in the ratio.
+
+
+(f) The resolution confound, and why it does not explain the drift
+--------------------------------------------------------------------------
+At fixed nu a higher redshift means a LOWER mass, and the grid is fixed, so in the f(nu)
+collapse test the high-z side always sits near the few-cell floor while the low-z side is
+resolved by thousands of cells:
+
+     pair                nu    cells (higher z)   cells (lower z)
+     z=5.00/z=3.00       2.61  111                2243
+     z=3.00/z=1.50       1.75  113                3174
+     z=1.50/z=0.00       1.11  110                14394
+
+Redshift and cells-per-halo are therefore degenerate at a single N. Tested directly by
+re-running P4 at N=256 (L=100, 4 realizations) and comparing n(M) at the SAME masses
+against N=512, i.e. 113 cells vs 905 cells per halo:
+
+     z        n(512)/n(256) at 113 / 155 / 213 / 292 cells (N=256 side)
+     3.000    1.050  0.948  0.989  1.016
+     1.499    1.023  0.980  1.125  1.106
+     0.000    1.023  0.970  1.094  1.168
+     (z=5 omitted: only ~80 halos per N=256 box, pure noise)
+
+An eightfold increase in cells per halo moves n(M) by only a few percent, averaging ~+3%.
+So the resolution floor contributes at most ~5%, not the 16-21% per redshift step seen in
+the collapse test. The redshift dependence survives this control, though the per-step
+figure should be read as roughly 13-18% once a few percent of resolution effect is removed.
