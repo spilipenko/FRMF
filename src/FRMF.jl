@@ -9,6 +9,7 @@ include("GridField.jl")
 include("Barrier.jl")
 include("MassFunction.jl")
 include("PeakPatch.jl")
+include("PeakPatchBM.jl")
 include("NonGaussian.jl")
 include("ICs.jl")
 
@@ -21,6 +22,7 @@ using .GridField
 using .Barrier
 using .MassFunction
 using .PeakPatch
+using .PeakPatchBM
 using .NonGaussian
 using .ICs
 
@@ -42,6 +44,7 @@ export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, Deformatio
        barrier_name
 export mass_from_R, R_from_mass, compute_frmf, save_frmf_result, load_frmf_result
 export compute_pp, is_local_max26, bin_halo_catalog
+export compute_pp_bm96, shell_table, bin_catalog
 export ng_whitenoise, write_ginnungagap_wn
 export skewness_integral_I, reduced_skewness_s3, s3_deriv_dlnsig,
        ratio_lv, ratio_mvj, ratio_grossi,
