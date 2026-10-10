@@ -1,0 +1,79 @@
+Gaussian mass function audit: FRMF P4 vs 8 simulation boxes vs Sheth-Mo-Tormen
+N=512, L=100 h-1 Mpc, tabulated P(k), particle mass 6.5657e8 h-1 Msun
+Simulations: 8 Gaussian boxes (seeds 1-8), snapshots 0-3 = z 4.999, 3.000, 1.499, 0.000
+FRMF: Method P4, 8 unpaired realizations, same seeds
+
+
+(a) The FRMF/simulation offset is flat in mass, and grows with redshift
+--------------------------------------------------------------------------
+     z        FRMF/sim     scatter about it
+     4.999    0.478        7.9%
+     3.000    0.627        3.3%
+     1.499    0.731        1.9%
+     0.000    0.798        2.9%
+
+The offset really is close to mass-independent, as suspected -- within a few percent
+across two and a half decades in mass (the 7.9% at z=5 is driven by the sparse high-mass
+bins). So this is a normalization problem, not a shape problem.
+
+
+(b) It is NOT sqrt(D) or sqrt(a)
+--------------------------------------------------------------------------
+Normalising each column to its z=0 value (a constant column would identify the scaling):
+
+     z        FRMF/sim   /sqrt(a)   /sqrt(D)   /D
+     4.999    0.478      1.468      1.306      2.844
+     3.000    0.627      1.573      1.402      2.498
+     1.499    0.731      1.448      1.302      1.851
+     0.000    0.798      1.000      1.000      1.000
+
+No column is constant. A power-law fit in D gives FRMF/sim ~ D^0.31 with +-8% residuals,
+so not a clean power law either. The sqrt(D) / sqrt(a) impression comes from the three
+high-z points alone; the z=0 point (0.798, where sqrt scaling demands 1.0) breaks it.
+
+
+(c) Against SMT: the simulations track it, FRMF drifts away from it
+--------------------------------------------------------------------------
+Median over well-sampled mass bins:
+
+     z        sim/SMT    FRMF/SMT   sim/PS    FRMF/PS
+     4.999    0.655      0.318      1.723     0.745
+     3.000    0.801      0.506      1.096     0.676
+     1.499    0.852      0.623      0.829     0.595
+     0.000    0.851      0.686      0.699     0.554
+
+sim/SMT is ~0.80-0.85 and almost redshift-independent for z <= 3, and flat in mass at each
+redshift. That is the signature of a halo-definition offset: SMT is calibrated on FOF(b=0.2)
+masses while these are Rockstar spherical-overdensity virial masses, which are systematically
+smaller. FRMF/SMT instead falls monotonically, 0.69 -> 0.32.
+
+Neither matches SMT at z=0, so the two do NOT "converge on the right answer" there: the
+simulations sit 15% below SMT and FRMF 31% below, i.e. still 20% apart from each other.
+(What converges at z=0 is the NG/Gaussian RATIO, not the mass function itself.)
+
+
+(d) The decisive test: does f(nu) collapse across redshift?
+--------------------------------------------------------------------------
+f(nu) = (M/rho_m) n(M) / |dln sigma/dln M|. If a mass function depends on (M,z) only
+through nu = delta_c(z)/sigma(M), f(nu) is a single curve at every redshift.
+
+Comparing ADJACENT redshifts, strictly inside the nu range where both are measured with
+>=200 halos (no extrapolation -- the nu ranges of z=0 and z=3 do not overlap at all):
+
+     pair                nu overlap   FRMF     sim      SMT      D ratio
+     z=4.999 / z=3.000   2.61-3.20    0.786    0.887    1.001    0.670
+     z=3.000 / z=1.499   1.75-2.49    0.808    0.943    1.001    0.636
+     z=1.499 / z=0.000   1.11-1.55    0.837    0.947    1.000    0.495
+
+SMT collapses exactly (it must -- this validates the estimator). The simulations collapse
+to 5-11% per step. FRMF loses 16-21% per step, roughly double, and does so at FIXED nu,
+so this is a genuine redshift dependence and not a mis-shaped f(nu).
+
+CONCLUSION: the simulations are the more trustworthy of the two. Their residual drift and
+their ~0.82 offset from SMT are both consistent with the known halo-definition effect,
+while FRMF P4 carries a real redshift-dependent deficiency of its own, worth ~47% between
+z=0 and z=5. The z=0 normalization offset (FRMF 31% below SMT) is a separate, long-standing
+peak-patch deficit.
+
+See gaussian_fnu_collapse.pdf -- the FRMF panel's curves are visibly offset from each other
+where they overlap, while the simulation and SMT panels lie on top of one another.
