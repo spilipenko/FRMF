@@ -1,0 +1,73 @@
+Method P1 exclusion anatomy: N=512, L=100, one realization, CPU
+Per-peak bookkeeping from an instrumented copy of compute_pp's loop.
+M_G = (4pi/3) rho R^3 is the NOMINAL filter-sphere mass -- what a peak would be assigned with
+no exclusion at all -- so M/M_G is the fraction of its own sphere each surviving peak keeps.
+f_min = 0.2 is a hard floor on that ratio.
+
+
+(1) Exclusion is NOT what hurts the high-z mass function
+--------------------------------------------------------------------------
+     z        n_R=30: <M/M_G>   median   frac<0.3   <NN separation / R>
+     4.999    1.012             1.025    0.000      2.258
+     3.000    0.962             1.017    0.000      1.875
+     1.499    0.909             0.964    0.002      1.700
+     0.000    0.845             0.894    0.006      1.648
+
+At z=5 peaks keep essentially their entire filter sphere (M/M_G = 1.01) and nothing is near
+the f_min floor. Truncation only becomes appreciable at z=0, and even there it is 15%.
+Across mass the ratio is flat (0.84-1.04 at n_R=30) apart from the lowest bin at each z.
+
+**The clustering hypothesis is not supported.** Nearest-neighbour separation in units of R is
+2.26 at z=5 and 1.65 at z=0 -- peaks at high z are MORE separated relative to their own size,
+not less. So local crowding cannot explain the high-z deficit either.
+
+
+(2) The big redshift-dependent deficit belongs to P4's BARRIER, not the machinery
+--------------------------------------------------------------------------
+Median ratio to the 8-box simulation mean:
+
+     z        P1 n_R=15   P1 n_R=30   P1 n_R=60   P4 (Gaussian audit)
+     4.999    1.614       1.207       1.313       0.478
+     3.000    1.626       1.206       1.349       0.627
+     1.499    1.739       1.203       1.318       0.731
+     0.000    1.467       1.073       1.120       0.798
+
+P1 OVERSHOOTS the simulations by ~20%, and does so almost independently of redshift
+(1.207 / 1.206 / 1.203, falling to 1.073 at z=0). P4 undershoots by a factor that varies
+strongly with redshift (0.478 -> 0.798).
+
+This corrects the emphasis of the earlier Gaussian audit, which was run with P4 and attributed
+its redshift dependence to the peak-patch machinery. In a direct comparison against the
+simulations the machinery with a spherical barrier is nearly redshift-independent; it is the
+ODE-table barrier that carries the strong trend. (The f(nu) collapse metric still shows both
+drifting, because it compares different masses at different redshifts; the two metrics are not
+measuring the same thing, and the ratio-to-simulation one is the more direct.)
+
+
+(3) The mass function is QUANTISED by the filter grid
+--------------------------------------------------------------------------
+Because peaks keep nearly their whole sphere, their masses pile up at the n_R discrete nominal
+values M_G:
+
+     z        n_R=30: distinct M_G   within 5% of M_G   within 20% of M_G
+     4.999    10                     0.505              0.939
+     3.000    14                     0.500              0.854
+     1.499    18                     0.424              0.748
+     0.000    25                     0.319              0.615
+
+At z=5 the entire catalogue is built from ~10 distinct filter masses, with 94% of halos within
+20% of one of them: n(M) is a sum of about ten delta functions, broadened only by exclusion.
+That broadening is exactly what is missing at high z, where exclusion is weak -- which is why
+the high-z mass function is the worst behaved even though its exclusion is the mildest.
+
+Visible directly in the figure: at n_R=15 the rebinned n(M) sawtooths violently (bin-to-bin log
+scatter 0.87-3.04), while n_R=30 looks smooth (0.011-0.028) largely BECAUSE it coincides with
+the 30-bin plotting grid; n_R=60 sits in between (0.06-0.15) as the two grids beat against each
+other. The apparent smoothness at the production setting is partly an artefact of binning on
+the same grid that generated the masses.
+
+This is a concrete, mechanical defect, independent of the exclusion question: a method whose
+halo masses are drawn from n_R discrete values cannot produce a converged continuous n(M). It
+is also exactly what BM96 avoid by root-finding R_pk per candidate on the unfiltered field --
+their radii are continuous (their S4.2.1 warns that taking the mass from the filter scale was
+"the first strategy we tried" and inaccurate, with large scatter about R_pk ~ 2 R_G).
