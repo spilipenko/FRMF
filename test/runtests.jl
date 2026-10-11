@@ -276,6 +276,44 @@ end
     @test isnan(ratio_mvj(1e11, 0.0, 1e6, A, cosmo; Nk=20, Nmu=5))
 end
 
+@testset "growth consistency: n(M) at z == n(M) at z=0 with sigma_8 -> sigma_8*D(z)" begin
+    # If D(z) is handled consistently by a barrier, the mass function at redshift z in the
+    # standard cosmology must equal the one at z=0 in a cosmology with sigma_8 scaled by D(z):
+    # the two are the same physical field (amplitude ~ sqrt(A) ~ sigma_8, so field_2 =
+    # D*field_1 at fixed seed), and case 2 is evaluated where D=1 so no growth factor is
+    # applied anywhere. This caught the stray D(z) on ESPtau's shear term, which failed it by
+    # a factor 2.19 in halo count at z=5. Full-resolution version:
+    # scripts/growth_consistency_test.jl.
+    c  = planck2015()
+    z  = 2.0
+    D  = growth_factor(z, c)
+    c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
+    # the setup itself must hold exactly, or the test means nothing
+    @test normalize_amplitude(c2)/normalize_amplitude(c) ≈ D^2 rtol=1e-6
+    @test rho_bar_m(c2) == rho_bar_m(c)            # same mass grid
+
+    N, L, nR, seed = 48, 40.0, 12, 3
+    for (tag, mk) in (("P1", () -> ConstantBarrier()),
+                      ("P2", () -> ESPTauBarrier(0.5)),
+                      ("P3", () -> DeformationBarrier(1.0)),
+                      ("P4", () -> ODETableBarrier(1.0)))
+        r1 = compute_pp(N, L, z,   c;  n_R=nR, barrier=mk(), Nreal=1, seed=seed)
+        r2 = compute_pp(N, L, 0.0, c2; n_R=nR, barrier=mk(), Nreal=1, seed=seed)
+        @test r1.n_halos_mean == r2.n_halos_mean
+        for i in eachindex(r1.n)
+            (isfinite(r1.n[i]) && isfinite(r2.n[i])) || continue
+            @test r1.n[i] ≈ r2.n[i] rtol=1e-6
+        end
+    end
+
+    # Sensitivity: scaling sigma_8 by the WRONG factor must break the match, otherwise the
+    # test above would pass for trivial reasons.
+    cbad = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D^2, c.Delta_c)
+    rg = compute_pp(N, L, z,   c;    n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
+    rb = compute_pp(N, L, 0.0, cbad; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
+    @test rg.n_halos_mean != rb.n_halos_mean
+end
+
 @testset "ESPtau barrier: the linear shear term carries no D(z)" begin
     # The physical barrier is B_phys = Delta_c + c*tau_phys with tau_phys = Dz*tau_0, and the
     # caller compares it against the z=0 field, so B = B_phys/Dz = Delta_c/Dz + c*tau_0 --
