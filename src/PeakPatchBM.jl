@@ -217,6 +217,100 @@ function _full_exclusion(px, py, pz, R, M, L::Float64)
     findall(keep)
 end
 
+# BM96 S3.2 option 3, "binary exclusion/reduction", their adopted standard (S4.1.3, Fig. 9d):
+#
+#   "For each pair, throw away the smaller of the two if its center lies within the larger
+#    peak. Otherwise, reduce the volume of each of the two peaks by partitioning using a plane
+#    that contains the circle formed by intersection of the surfaces of the two Lagrangian
+#    spheres ... After all pairs of peaks are checked, then for each peak the fractional
+#    reductions from all its pairings are summed to obtain a total reduction. If the peak is
+#    reduced to zero mass, then it is eliminated ... it is treated as a reduction in radius
+#    retaining sphericity of the patch."
+#
+# Plane position (Eq. 3.15): d1 = (d^2 + R1^2 - R2^2)/2d, d2 = d - d1.
+# Mass loss (Eq. 3.17):      dM_j/M_j = 1/2 - (3/4)(d_j/R_j) + (1/4)(d_j/R_j)^3,
+# which is exactly the spherical cap beyond the plane (verified).
+#
+# Plan Q3: S3.2 says sum all pairwise reductions (one pass, original radii); S4.1.3 says
+# "proceeds to reduce the masses until overlaps are removed" (iterative). `iterate` selects.
+# Plan Q4: S4.1.3 says binary reduction begins from the half-exclusion survivors; `half_first`
+# selects. Both default to the S4.1.3 reading, which is the one tied to their Fig. 9d.
+@inline _cap_frac(x) = x >= 1 ? 0.0 : (x <= 0 ? 0.5 : 0.5 - 0.75x + 0.25x^3)
+
+function _binary_reduction(px, py, pz, R0, M0, L::Float64, rho_m::Float64;
+                           half_first::Bool=true, iterate::Bool=false, max_iter::Int=8)
+    n = length(R0)
+    R = copy(R0); M = copy(M0)
+    alive = fill(true, n)
+    order = sortperm(M0; rev=true)
+    wrap(d) = (d > L/2 ? d - L : (d < -L/2 ? d + L : d))
+    # neighbour lists are rebuilt per sweep from the current radii
+    function neighbours(Rcur)
+        Rmax = maximum(Rcur[alive]; init=0.0)
+        binsize = max(2*Rmax, L/64); nb = max(1, floor(Int, L/binsize)); binsize = L/nb
+        bin(x) = clamp(floor(Int, x/binsize), 0, nb-1)
+        grid = Dict{NTuple{3,Int},Vector{Int}}()
+        for i in 1:n
+            alive[i] || continue
+            push!(get!(grid, (bin(px[i]),bin(py[i]),bin(pz[i])), Int[]), i)
+        end
+        (grid, nb, bin)
+    end
+
+    # (a) half-exclusion: drop a peak whose centre lies inside a MORE massive peak (S3.2)
+    if half_first
+        grid, nb, bin = neighbours(R)
+        for i in order
+            alive[i] || continue
+            for ddz in -1:1, ddy in -1:1, ddx in -1:1
+                lst = get(grid, (mod(bin(px[i])+ddx,nb), mod(bin(py[i])+ddy,nb), mod(bin(pz[i])+ddz,nb)), nothing)
+                lst === nothing && continue
+                for j in lst
+                    (j == i || !alive[j] || M0[j] >= M0[i]) && continue   # j is the smaller
+                    dx=wrap(px[i]-px[j]); dy=wrap(py[i]-py[j]); dz=wrap(pz[i]-pz[j])
+                    sqrt(dx*dx+dy*dy+dz*dz) <= max(R[i], R[j]) && (alive[j] = false)
+                end
+            end
+        end
+    end
+
+    # (b) binary reduction: sum pairwise cap fractions, then shrink radii to match
+    for sweep in 1:(iterate ? max_iter : 1)
+        grid, nb, bin = neighbours(R)
+        frac = zeros(n)
+        for i in 1:n
+            alive[i] || continue
+            for ddz in -1:1, ddy in -1:1, ddx in -1:1
+                lst = get(grid, (mod(bin(px[i])+ddx,nb), mod(bin(py[i])+ddy,nb), mod(bin(pz[i])+ddz,nb)), nothing)
+                lst === nothing && continue
+                for j in lst
+                    (j <= i || !alive[j]) && continue          # each pair once
+                    dx=wrap(px[i]-px[j]); dy=wrap(py[i]-py[j]); dz=wrap(pz[i]-pz[j])
+                    d = sqrt(dx*dx+dy*dy+dz*dz)
+                    (d <= 0 || d >= R[i]+R[j]) && continue     # no overlap
+                    di = (d*d + R[i]^2 - R[j]^2)/(2d); dj = d - di
+                    frac[i] += _cap_frac(di/R[i])
+                    frac[j] += _cap_frac(dj/R[j])
+                end
+            end
+        end
+        changed = false
+        for i in 1:n
+            alive[i] || continue
+            f = frac[i]
+            if f >= 1.0                                        # "reduced to zero mass"
+                alive[i] = false; changed = true
+            elseif f > 0
+                M[i] = M0[i] * (1 - f)
+                R[i] = (3M[i]/(4pi*rho_m))^(1/3)               # radius follows the mass
+                changed = true
+            end
+        end
+        (iterate && changed) || break
+    end
+    (findall(alive), R, M)
+end
+
 """
     bin_catalog(masses, V, M_grid) -> Vector{Float64}
 
@@ -256,7 +350,9 @@ function compute_pp_bm96(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                           n_filters::Int=30, seed::Int=42, Nreal::Int=1,
                           generator=generate_field,
                           rmax_cells::Int=48, R_min_factor::Float64=3.0,
-                          minimal_smooth::Float64=0.49,
+                          minimal_smooth::Float64=0.49, R_pk_min_cells::Float64=0.0,
+                          exclusion::Symbol=:binary, half_first::Bool=true,
+                          iterate_reduction::Bool=false,
                           fftw_threads::Int=1, verbose::Bool=false)
     cell = L / N
     R_filters = exp.(range(log(R_min_factor*cell), log(L/4), length=n_filters))
@@ -299,7 +395,11 @@ function compute_pp_bm96(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             ix, iy, iz = cand[q]
             Rp[q], Fb[q], _ = peak_radius(Fmin, ix, iy, iz, N, cell, fc, shells)
         end
-        good = findall(isfinite, Rp)         # App. E: non-collapsing candidates are dropped
+        # App. E: non-collapsing candidates are dropped. `R_pk_min_cells` additionally culls
+        # sub-cell radii -- marginal candidates whose Fbar falls through f_c inside the first
+        # shell, an artefact of applying the candidate threshold to the FILTERED field while
+        # the radius search runs on the minimally smoothed one.
+        good = findall(q -> isfinite(Rp[q]) && Rp[q] >= R_pk_min_cells*cell, eachindex(Rp))
         px = [ (cand[q][1] - 0.5) * cell for q in good ]
         py = [ (cand[q][2] - 0.5) * cell for q in good ]
         pz = [ (cand[q][3] - 0.5) * cell for q in good ]
@@ -307,10 +407,20 @@ function compute_pp_bm96(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
         Mg = (4pi/3) .* rho_m .* Rg.^3
 
         # Stage 3: one exclusion pass over the list, ordered by descending mass.
-        kept = _full_exclusion(px, py, pz, Rg, Mg, L)
-        verbose && @printf("    r%d: %d candidates -> %d collapsed -> %d after exclusion\n",
-                           r, nc, length(good), length(kept))
-        push!(cats, (x=px[kept], y=py[kept], z=pz[kept], R=Rg[kept], M=Mg[kept],
+        if exclusion === :full
+            kept = _full_exclusion(px, py, pz, Rg, Mg, L); Rk = Rg[kept]; Mk = Mg[kept]
+        elseif exclusion === :binary
+            kept, Rr, Mr = _binary_reduction(px, py, pz, Rg, Mg, L, rho_m;
+                                             half_first=half_first, iterate=iterate_reduction)
+            Rk = Rr[kept]; Mk = Mr[kept]
+        elseif exclusion === :none
+            kept = collect(eachindex(Rg)); Rk = Rg; Mk = Mg
+        else
+            error("exclusion must be :binary, :full or :none (got $exclusion)")
+        end
+        verbose && @printf("    r%d: %d candidates -> %d collapsed -> %d after %s exclusion\n",
+                           r, nc, length(good), length(kept), exclusion)
+        push!(cats, (x=px[kept], y=py[kept], z=pz[kept], R=Rk, M=Mk,
                      n_candidates=nc, n_collapsed=length(good)))
     end
     (catalogs=cats, R_filters=R_filters, A=A, fc=fc, Dz=Dz, L=L, N=N,
