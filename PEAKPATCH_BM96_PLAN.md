@@ -1,6 +1,6 @@
 # Plan: a BM96-faithful peak-patch implementation
 
-Status: **S1 built; gate NOT passed** (2026-10-10). See S7 below before continuing. This file is the reference for the rewrite;
+Status: **S1 built; gate NOT passed, cause identified** (2026-10-11). See S7. This file is the reference for the rewrite;
 update it when a decision is made rather than letting the decision live only in a commit
 message or a chat log.
 
@@ -125,43 +125,63 @@ Test for the two things this exists to fix:
 
 ---
 
-## 7. S1 result (2026-10-10): the gate did not pass
+## 7. S1 result: gate not passed, and the cause is full exclusion
 
-Built: shell geometry, the Eq. (E1)-(E3) radius search, stage-1 candidates with de-dup,
-full exclusion, catalogue output + `bin_catalog`. `src/PeakPatchBM.jl`, `compute_pp_bm96`.
+Built: shell geometry, the Eq. (E1)-(E3) radius search, stage-1 candidates with de-dup, full
+exclusion, catalogue output + `bin_catalog`. `src/PeakPatchBM.jl`, `compute_pp_bm96`.
+Gate script `scripts/bm96_gate.jl`, data `results/comparison/bm96_gate.h5`.
 
-**Validated in parts.** The shell table reproduces the sphere volume to 0.5% (4169 cells
-within r=10 vs 4189) and BM96's quoted per-shell counts (1, 6, 12, 8, 6, 24). The radius
-search recovers the analytic R_pk for a spherical top-hat -- Fbar(<R) = A(R0/R)^3 so
-R_pk = R0 (A/f_c)^(1/3) -- to 0.2-0.7%, which is lattice discreteness.
+**Validated in parts.** The shell table reproduces the sphere volume to 0.5% (4169 cells within
+r=10 vs 4189) and BM96's per-shell counts (1, 6, 12, 8, 6, 24). The radius search recovers the
+analytic R_pk for a spherical top-hat -- Fbar(<R) = A(R0/R)^3 so R_pk = R0 (A/f_c)^(1/3) -- to
+0.2-0.7%, which is lattice discreteness.
 
-**The gate.** f(nu) adjacent-redshift ratio, N=256, L=50, 6 realizations, 20 filters:
+**Geometry.** The first attempt used N=256/L=50, where only ONE redshift pair has a nu overlap.
+The limiting factor is halo counts at the massive end, i.e. **volume**, not the sigma dynamic
+range (which is 5.2 even in that small box, against the 2.02 the z=1.5/0 pair needs). N=512/L=100
+gives all three pairs, at the same overlaps as the Gaussian audit.
+
+**The gate, at matched geometry and matched collapse criterion** (6 realizations, 20 filters;
+`compute_pp` P1 uses ConstantBarrier = spherical, the same criterion S1 uses -- the audit's
+0.786/0.808/0.837 are P4 and are NOT a fair reference):
 
 | pair | nu overlap | BM96 S1 | compute_pp P1 |
 |---|---|---|---|
-| z=3.00 / z=1.50 | 1.75-1.98 | **0.633** | 0.672 |
+| z=5.00 / z=3.00 | 2.61-3.20 | **0.694** | 0.812 |
+| z=3.00 / z=1.50 | 1.75-2.49 | **0.743** | 0.852 |
+| z=1.50 / z=0.00 | 1.11-1.55 | **0.688** | 0.843 |
 
-No improvement -- marginally worse. The other two pairs had no nu overlap at this box size,
-so this rests on ONE narrow overlap and is weak evidence, but it is what the gate asked for.
+S1 is **consistently worse**, by 0.12-0.16 on every pair. Restoring the two-stage structure did
+not fix the drift.
 
-n(M) at z=0 is also systematically LOWER than both the old engine and SMT (BM96-S1/SMT
-0.51-0.78 against compute_pp/SMT 0.77-0.98).
+**Cause found: full exclusion has its own, stronger redshift dependence.** Its rejection rate
+is not a constant:
 
-**Three readings, in order of my confidence:**
+| z | candidates | collapsed | kept | rejected |
+|---|---|---|---|---|
+| 4.999 | 17305 | 17282 | 8194 | **52.6%** |
+| 3.000 | 97600 | 97513 | 26181 | 73.2% |
+| 1.499 | 228854 | 228657 | 33623 | 85.3% |
+| 0.000 | 370898 | 370694 | 25263 | **93.2%** |
 
-1. **Full exclusion is too aggressive, and BM96 do not use it.** It rejects ~92% of collapsed
-   candidates here. S4.1.3 and their Fig. 9d show full exclusion giving a lower mass function
-   than their preferred binary reduction, which shrinks masses instead of discarding. So S1
-   deliberately implements the crudest variant, and the deficit is partly expected.
-2. **S1 may have a defect.** Radii below one cell appear in the catalogue (R_pk = 0.17 cells),
-   i.e. marginal candidates whose Fbar falls through f_c inside the first shell. The candidate
-   threshold is applied to the *filtered* field while the radius search runs on the *minimally
-   smoothed* one, so a peak can qualify at one scale and immediately fail at tiny radius.
-   BM96's filter range is narrow (2-8 h-1 Mpc) and never reaches 3 cells.
-3. **The diagnosis may be wrong.** Claim-during-scan is *consistent* with the drift -- it tracks
-   claimed volume and n_R -- but that was always correlation, not proof.
+Candidate density grows steeply towards low z, so the fraction removed by a binary keep-or-kill
+rule grows with it -- 53% to 93%. That is a *larger* z-dependent effect than compute_pp's
+claiming (2% to 54% of volume). So S1 did not remove the old artefact; it substituted a worse one.
 
-**Before continuing:** get a configuration that measures all three redshift pairs (bigger box,
-or finer mass bins), since one overlap cannot carry this conclusion. Then separate reading 1
-from reading 2 by implementing binary reduction (S2) and by culling sub-cell radii. Only if the
-drift survives both is reading 3 live.
+**This is reading 1 of the three, and it was predictable from the paper.** BM96 do not use full
+exclusion: S4.1.3 and their Fig. 9d show it giving a lower mass function than the binary
+reduction they adopt as standard, which *shrinks* overlapping masses by a plane partition
+instead of discarding whole peaks. S1 deliberately implemented the crudest variant to get a
+cheap gate; the gate did its job by showing the variant matters more than expected.
+
+**Consequence for the plan: S2 is now the test of the hypothesis, not a refinement.** The
+original diagnosis -- that claiming during the filter scan is the defect -- is neither confirmed
+nor refuted by S1, because S1 replaced one z-dependent volume-removal rule with another. Only
+binary reduction, which removes mass continuously rather than in whole-peak units, can separate
+them.
+
+Secondary issue to fix alongside S2: radii below one cell appear in the catalogue (R_pk = 0.17
+cells), i.e. marginal candidates whose Fbar falls through f_c inside the first shell. The
+candidate threshold is applied to the *filtered* field while the radius search runs on the
+*minimally smoothed* one, so a peak can qualify at one scale and fail immediately. BM96's filter
+range is 2-8 h-1 Mpc and never reaches 3 cells.
