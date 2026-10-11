@@ -1,6 +1,6 @@
 # Plan: a BM96-faithful peak-patch implementation
 
-Status: **S1 built; gate NOT passed, cause identified** (2026-10-11). See S7. This file is the reference for the rewrite;
+Status: **S1+S2 done; the hypothesis is REFUTED** (2026-10-11). See S8. Do not build S3/S4 on the current premise. This file is the reference for the rewrite;
 update it when a decision is made rather than letting the decision live only in a commit
 message or a chat log.
 
@@ -185,3 +185,48 @@ cells), i.e. marginal candidates whose Fbar falls through f_c inside the first s
 candidate threshold is applied to the *filtered* field while the radius search runs on the
 *minimally smoothed* one, so a peak can qualify at one scale and fail immediately. BM96's filter
 range is 2-8 h-1 Mpc and never reaches 3 cells.
+
+
+---
+
+## 8. S2 result: the hypothesis is refuted
+
+Binary reduction (BM96's adopted standard) implemented and gated. Full ladder, N=512/L=100,
+spherical collapse throughout, f(nu) adjacent-redshift ratio:
+
+| | z=5.0/3.0 | z=3.0/1.5 | z=1.5/0.0 |
+|---|---|---|---|
+| SMT (reference) | 1.001 | 1.001 | 1.000 |
+| simulations | 0.887 | 0.943 | 0.947 |
+| compute_pp P1 (claim during scan) | 0.812 | 0.852 | 0.843 |
+| BM96 + binary reduction | 0.773 | 0.798 | 0.759 |
+| BM96 + full exclusion | 0.694 | 0.743 | 0.688 |
+| BM96 + **no** exclusion | 0.188 | 0.157 | 0.081 |
+
+**Claiming during the filter scan is NOT the cause of the drift.** The faithful two-stage
+structure, with BM96's own exclusion standard, is slightly *worse* than the engine it was
+meant to replace.
+
+The no-exclusion row settles the mechanism: without volume removal the drift is catastrophic,
+because every candidate becomes a halo and candidate counts run 17k (z=5) to 371k (z=0). So
+exclusion is a partial **cure**, not the disease, and the variants order monotonically by how
+much volume competition they impose. compute_pp's claim-during-scan imposes the most, which is
+also why it is n_R-sensitive: **n_R is acting as an uncontrolled strength knob on the
+exclusion**, not as a discretisation that should converge. That reinterprets the original
+n_R finding without excusing it -- an uncontrolled knob is still a defect, just a different one.
+
+**Residual puzzle.** Simulations reach 0.89-0.95 and SMT is exact, so redshift invariance is
+attainable; every peak-patch variant sits at 0.69-0.85. The cause is upstream of the exclusion
+rule and common to all variants: the local-maximum candidate requirement, or the fact that no
+binary/partition rule removes the right amount of volume as candidate density grows ~20x from
+z=5 to z=0.
+
+**Do not proceed to S3/S4 as planned.** The next question is not "which exclusion variant" but
+"why does any peak-patch variant fail to be redshift-invariant when the simulations are".
+Suggested probes: (a) drop the peak requirement and seed candidates on all cells above
+threshold -- BM96 S3.3 claim the result should be nearly identical, so a large change indicts
+the peak requirement; (b) measure how the cloud-in-cloud correction *should* scale with
+candidate density and compare with what each rule delivers.
+
+Engineering note: binary reduction costs 480 s/call at N=512 and z=0 against 36 s for full
+exclusion; the Dict-based cell list needs a flat-array rewrite before production use.
