@@ -408,6 +408,24 @@ See `notebooks/Compare_Simulations.ipynb` for the reference implementation
 Scratch space for things worth writing down but not stable enough for the sections above.
 Prune entries here once they're either resolved or promoted into the relevant section.
 
+**Barrier sensitivity scales as nu^2 (2026-10-12).** The mass function's logarithmic response
+to the collapse threshold is `d ln n / d ln B = -nu^2` (excursion-set, up to a prefactor term),
+and this is measured, not just expected: at the same halo mass (1.1e11 h-1 Msun, N=512/L=100,
+P1 as the T=1 control) the response is -8.2 at z=5 (nu=2.74) against -0.5 at z=0 (nu=0.58).
+Consequences for the collapse-criterion comparison: (a) z=0 agreement is weak evidence -- all of
+P1-P4 land within ~20% of the simulations there despite spanning T=1.0 to 1.9, so the low-nu mass
+function cannot discriminate between barriers, and the earlier idea of calibrating the
+halo-definition offset at z=0 and carrying it to high z has no discriminating power to calibrate
+against; (b) high redshift is the measurement -- the factor-of-three fan-out at z=5 is the signal;
+(c) P4's z=5 deficit is a 12%-level barrier excess (<T>=1.12), amplified to a factor 2.6, so
+matching high-z simulations demands few-percent barrier accuracy. P4's `t_e2_fit` is never
+extrapolated (~100% of halos inside its validated u in [0,4], s in [0,8] box at both redshifts),
+so the fit is not the culprit. Because u,s carry an explicit D(z), P4 is nearly spherical where
+the mass function is most barrier-sensitive. Full write-up:
+`results/comparison/p4_us_summary.txt`; data/plots
+`results/comparison/p4_us{.h5,_scatter.pdf,_marginals.pdf}`; produced by
+`scripts/p4_us_distribution.jl` + `scripts/plot_p4_us.jl`.
+
 **Remote compute machines.** There are two. Both keep a project copy at `~/work/FRMF`,
 updated by rsync (see below), with `AMDGPU.jl` in the *global* Julia environment rather than
 the project — see "GPU Acceleration" above for why.
