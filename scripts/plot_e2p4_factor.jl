@@ -27,11 +27,11 @@ end
 nE2_084 = nF[findfirst(==("E2"), mt084),:,:,:]
 nP4_084 = nF[findfirst(==("P4"), mt084),:,:,:]
 
-Mg, zg, nsim_g, smt_g = h5open(joinpath(R,"gaussian_audit.h5"),"r") do f
-    (read(f["M"]), read(f["z"]), read(f["n_sim"]), read(f["n_smt"]))
+Mg, zg, nsim_g, smt_g, cnt_g = h5open(joinpath(R,"gaussian_audit.h5"),"r") do f
+    (read(f["M"]), read(f["z"]), read(f["n_sim"]), read(f["n_smt"]), read(f["counts_sim"]))
 end
-Mp, zp, nsim_p = h5open(joinpath(R,"sim_mf_p1e4.h5"),"r") do f
-    (read(f["M"]), read(f["z"]), read(f["n_sim"]))
+Mp, zp, nsim_p, cnt_p = h5open(joinpath(R,"sim_mf_p1e4.h5"),"r") do f
+    (read(f["M"]), read(f["z"]), read(f["n_sim"]), read(f["counts_sim"]))
 end
 @assert maximum(abs.(Mg .- M)) < 1e-6*maximum(M) && maximum(abs.(Mp .- M)) < 1e-6*maximum(M)
 
@@ -135,8 +135,14 @@ for (ic,iz,_) in CASES
             f(rr(nP4_084[ic,iz,:], nP4_10[(ictags[ic],iz)])),
             f(rr(nE2_084[ic,iz,:], nB[ic,iz,:])), f(rr(nP4_084[ic,iz,:], p1)))
 end
-println("\nNon-Gaussian response n(+1e4)/n(gaussian), same seed:")
-@printf("%-10s %-11s %-11s %-11s %-11s %-11s\n","z","E2 f=1.0","E2 f=.84","P4 f=1.0","P4 f=.84","simulation")
+# Non-Gaussian response. Report the agreement BIN BY BIN, not as a ratio of two medians over
+# mass: the response is strongly mass-dependent (1.7 to 6.0 across bins at z=5), so two medians
+# can land on different bins and agree by coincidence. Restricted to bins holding >=100
+# simulated halos summed over boxes in BOTH variants, which drops the few-halo tail where the
+# ratio is meaningless.
+println("\nNon-Gaussian response n(+1e4)/n(gaussian), median over mass bins:")
+@printf("%-10s %-11s %-11s %-11s %-11s %-11s\n",
+        "z","E2 f=1.0","E2 f=.84","P4 f=1.0","P4 f=.84","simulation")
 for iz in 1:2
     smg,_ = boxstat(nsim_g, izsim(zg, ZS[iz])); smp,_ = boxstat(nsim_p, izsim(zp, ZS[iz]))
     r(a,b) = med([ (ok(a[i]) && ok(b[i])) ? a[i]/b[i] : NaN for i in eachindex(M) ])
@@ -144,5 +150,29 @@ for iz in 1:2
             r(nE2_10[2,iz,:], nE2_10[1,iz,:]), r(nE2_084[2,iz,:], nE2_084[1,iz,:]),
             r(nP4_10[("p1e4",iz)], nP4_10[("gaussian",iz)]),
             r(nP4_084[2,iz,:], nP4_084[1,iz,:]), r(smp, smg))
+end
+
+println("\nHow well each method reproduces that response, BIN BY BIN (1.0 = perfect).")
+println("Median over well-sampled bins, [min, max] in brackets:")
+@printf("%-6s %-6s %-21s %-21s %-21s %-21s\n",
+        "z","bins","P4 f=0.84","P4 f=1.0","E2 f=0.84","E2 f=1.0")
+for iz in 1:2
+    jg = izsim(zg, ZS[iz]); jp = izsim(zp, ZS[iz])
+    smg,_ = boxstat(nsim_g, jg); smp,_ = boxstat(nsim_p, jp)
+    tg = [sum(cnt_g[:,jg,i]) for i in eachindex(M)]
+    tp = [sum(cnt_p[:,jp,i]) for i in eachindex(M)]
+    good = [i for i in eachindex(M) if ok(smg[i]) && ok(smp[i]) && tg[i] >= 100 && tp[i] >= 100]
+    simr = [smp[i]/smg[i] for i in good]
+    function stat(a, b)
+        v = Float64[]
+        for (q,i) in enumerate(good)
+            (ok(a[i]) && ok(b[i])) && push!(v, (a[i]/b[i])/simr[q])
+        end
+        isempty(v) ? "-" : @sprintf("%.3f  [%.2f, %.2f]", median(v), minimum(v), maximum(v))
+    end
+    @printf("%-6.1f %-6d %-21s %-21s %-21s %-21s\n", ZS[iz], length(good),
+            stat(nP4_084[2,iz,:], nP4_084[1,iz,:]),
+            stat(nP4_10[("p1e4",iz)], nP4_10[("gaussian",iz)]),
+            stat(nE2_084[2,iz,:], nE2_084[1,iz,:]), stat(nE2_10[2,iz,:], nE2_10[1,iz,:]))
 end
 println("PLOT_DONE")

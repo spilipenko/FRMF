@@ -72,10 +72,16 @@ z         E2           P4           B            simulation
 4.999     13.341       9.601        8.901        4.905
 0.000     1.085        1.058        1.030        1.020
 
-Every FRMF variant overpredicts the high-z non-Gaussian response by a factor 1.8-2.7, and the
-ordering follows the barrier sensitivity: the method with the steepest response to the
-threshold (E2) also has the steepest response to the change in the field. At z=0 all four agree
-with the simulations to within 7%, which again says only that z=0 is uninformative.
+Every FRMF variant overpredicts the high-z non-Gaussian response, and the ordering follows the
+barrier sensitivity: the method with the steepest response to the threshold (E2) also has the
+steepest response to the change in the field. At z=0 all agree with the simulations to within
+7%, which again says only that z=0 is uninformative.
+
+CAVEAT on the table above: these are medians over mass bins of a strongly mass-dependent
+quantity (the simulated response runs 3.14 to 5.96 across bins at z=5), so the columns must not
+be compared directly -- two medians can land on different bins. The correct per-bin statistic is
+in e2p4_factor_summary.txt; it gives E2 f=1.0 overpredicting by 2.22x and P4 f=1.0 by 1.66x at
+z=5, rather than the 2.7x and 2.0x a column-wise reading of this table suggests.
 
 Bearing on the method comparison
 --------------------------------------------------------------------------

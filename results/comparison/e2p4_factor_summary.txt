@@ -67,22 +67,41 @@ no leverage there); fitting it at z=5 overshoots into a sub-spherical barrier. T
 restatement of the nu^2 result: the barrier is the dominant knob at high z and a nearly dead
 knob at low z, so one constant cannot serve both.
 
-Non-Gaussian response n(+1e4)/n(gaussian), same seed
+Non-Gaussian response n(+1e4)/n(gaussian)
 --------------------------------------------------------------------------
+Median over mass bins of the response itself:
+
 z          E2 f=1.0    E2 f=.84    P4 f=1.0    P4 f=.84    simulation
 5.0        13.341      5.845       9.601       5.076       4.905
 0.0        1.085       1.058       1.058       1.000       1.020
 
-This is the one place the rescale clearly helps. At z=5 the f=1.0 barriers overpredict the
-non-Gaussian response by 2.0-2.7x; at f=0.84 P4 gives 5.076 against the simulated 4.905 (3.5%)
-and E2 gives 5.845 (19%). The reason is the same nu^2 lever working in the ratio's favour: a
-lower threshold sits lower on the exponential tail, where the fractional response to a change in
-the field is smaller, and the simulations are less extreme than f=1.0 predicts.
+Do NOT compare these column-wise. The response is strongly mass-dependent -- in the simulations
+it runs from 3.14 at 7.4e10 to 5.96 at 1.7e12 at z=5 -- so a method's median and the simulated
+median can land on different bins and agree by coincidence. The meaningful statistic is the
+agreement bin by bin, restricted to bins holding >=100 simulated halos summed over boxes in BOTH
+variants (which drops the few-halo tail where the ratio is meaningless):
 
-Note the tension this creates. At z=5 with f=0.84, P4 reproduces the non-Gaussian RESPONSE to
-3.5% while overpredicting the Gaussian AMPLITUDE by 57%. The ratio and the amplitude are not
-fixed by the same f, which means the agreement in the ratio is not evidence that the barrier is
-right -- only that n_NG and n_G are displaced by similar amounts.
+  how well each method reproduces the SIMULATED response, per bin; 1.0 = perfect
+  z      bins   P4 f=0.84             P4 f=1.0              E2 f=0.84             E2 f=1.0
+  5.0    8      0.830  [0.75, 0.92]   1.658  [1.39, 2.78]   0.987  [0.94, 1.07]   2.215  [1.90, 3.36]
+  0.0    19     1.007  [0.94, 1.17]   1.029  [0.98, 1.27]   1.042  [1.01, 1.13]   1.065  [1.03, 1.14]
+
+The two statistics disagree sharply at z=5 and the per-bin one is the correct one:
+  P4 f=0.84   median-of-medians 1.035   per-bin 0.830   (a 17% systematic UNDERprediction)
+  E2 f=0.84   median-of-medians 1.192   per-bin 0.987   (agreement to ~1%)
+
+So the rescale helps the high-z non-Gaussian response a great deal, and it is E2, not P4, that
+ends up reproducing it: E2(0.84) tracks the simulated response to 1-7% across all eight
+well-sampled bins (3.31 vs 3.14, 3.45 vs 3.49, 3.81 vs 3.94, 4.27 vs 4.56, 4.87 vs 5.01, 5.46 vs
+5.44, 5.84 vs 5.92, 6.33 vs 5.91), while P4(0.84) is low by 8-25% in every one of them. At f=1.0
+both overpredict badly (P4 1.66x, E2 2.22x). At z=0 all four variants are within 7%, which as
+usual says nothing.
+
+Note the tension this creates for E2. At z=5 with f=0.84 it reproduces the non-Gaussian RESPONSE
+to ~1% while delivering only 0.387 of the Gaussian AMPLITUDE. The ratio and the amplitude are not
+fixed by the same f, so agreement in the ratio is not evidence that the barrier is right -- only
+that n_NG and n_G are displaced by nearly the same factor. A method can get the response right
+for the wrong reason, and E2 at z=5 is a clear instance.
 
 Bearing on the earlier notebook result
 --------------------------------------------------------------------------
