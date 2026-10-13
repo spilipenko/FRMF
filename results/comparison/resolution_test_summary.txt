@@ -1,0 +1,89 @@
+Resolution check for the peak-patch family: N=256 vs N=512 at fixed L=100
+=========================================================================
+Gaussian ICs, L=100 h-1 Mpc, seed 1, n_R=30, ONE realization, CPU, tabulated Planck z=99 P(k).
+Methods P1 (ConstantBarrier) and PR4 (peak-radius + ODETableBarrier(1.0)) at z=5 and z=0.
+
+Data: results/comparison/resolution_test.h5   Plot: resolution_test.pdf
+Scripts: scripts/resolution_test.jl, scripts/plot_resolution_test.jl
+
+Each resolution keeps its own mass grid (R_min = 3L/N, so M_min = 5.94e11 at N=256 against
+7.42e10 at N=512) and the curves are plotted as-is, with no interpolation or re-binning between
+them -- peak-patch masses are quantised by the filter grid, which makes cross-grid interpolation
+unsound.
+
+The confound that had to be removed first
+--------------------------------------------------------------------------
+`generate_field` draws its white noise in REAL space (`randn(rng, Float32, N, N, N)`), so the
+same seed at a different N is a completely different realization: it shares the seed integer,
+not the modes. A naive N=256-vs-N=512 comparison therefore measures resolution plus full sample
+variance. Measured, that confound is large -- the native N=256 field's smoothed RMS differs from
+N=512's by 6% at R=3 and 17% at R=20.
+
+So a third configuration was run: the N=512 field low-passed to N=256's Nyquist via
+`_truncate_rfft` and rescaled by (256/512)^1.5. It reproduces the N=512 smoothed RMS to 1e-5 at
+R=3, 5, 10 and 20, i.e. it holds the identical large-scale modes. Sample variance cancels and
+the comparison isolates resolution. This "mode-matched" run is the one that answers the
+question; the independent-seed run is kept in the plot (faint grey) to show how big the
+confound is.
+
+Integrated abundance n(>M), ratio of N=256 to N=512
+--------------------------------------------------------------------------
+z = 5.0
+  meth   M>        matched/512   seeded/512   halos in matched
+  P1     6e+11     0.817         0.925        98
+  P1     1e+12     1.024         1.488        42
+  P1     2e+12     1.500         7.000        3
+  PR4    6e+11     0.690         1.167        29
+  PR4    1e+12     0.727         2.091        8
+  PR4    2e+12     1.000         4.000        1
+
+z = 0.0
+  meth   M>        matched/512   seeded/512   halos in matched
+  P1     6e+11     0.855         0.827        6330
+  P1     2e+12     1.020         0.967        2770
+  P1     1e+13     1.046         1.025        706
+  P1     5e+13     0.763         0.756        103
+  PR4    6e+11     0.807         0.765        5053
+  PR4    2e+12     1.012         0.938        2280
+  PR4    1e+13     1.084         1.067        531
+  PR4    5e+13     0.694         0.659        59
+
+What this says
+--------------------------------------------------------------------------
+The answer at z=0, where the statistics are adequate, is broadly the hoped-for one: the mass
+function is resolution-stable in the bulk and the reaction is concentrated at N=256's low-mass
+end.
+  - At M > 6e11, i.e. right at N=256's own M_min, both methods lose 15-19% (P1 0.855, PR4 0.807).
+  - By M > 2e12, only a factor 3.4 above M_min, the two resolutions agree to 2% (1.020, 1.012).
+  - At M > 1e13 they agree to 5-8%.
+So the resolution-sensitive region is roughly the lowest half-decade above M_min, not the whole
+mass function. P1 and PR4 behave the same way, so this is a property of the peak-patch machinery
+rather than of the barrier.
+
+At z=5 the mode-matched ratios are 0.817 (P1) and 0.690 (PR4) at M > 6e11, with 98 and 29 halos
+respectively -- Poisson alone is 10% and 19%, so these are consistent with the same low-mass
+deficit seen at z=0 and nothing stronger can be claimed. Above 1e12 the counts fall to single
+digits and the ratios are meaningless. The z=5 panel does NOT support a statement that the whole
+mass function shifts with resolution, but it also cannot rule one out: the entire z=5 mass range
+at N=256 lies within a factor ~3 of M_min, so at this resolution "the low-mass tail" and "the
+whole measurable range" nearly coincide.
+
+One result that is not explained and should not be dismissed
+--------------------------------------------------------------------------
+At the very top of the z=0 range, M > 5e13, N=256 sits 24% (P1) and 31% (PR4) BELOW N=512. That
+is the opposite end from where a resolution effect was expected. Individually each is only about
+2 sigma on 103 and 59 halos, but the mode-matched and independent-seed runs agree closely there
+(0.763/0.756 and 0.694/0.659) despite being different fields, which is what a systematic rather
+than a fluctuation looks like. A plausible mechanism is that coarser cells lower the smoothed
+peak value, so the largest patches fail the barrier at the largest filter radii. This needs
+several realizations to confirm or kill and has not been done.
+
+Caveats
+--------------------------------------------------------------------------
+- ONE realization per configuration. Every ratio above carries the Poisson error implied by its
+  halo count, which is quoted in the table; the high-mass rows are 2-sigma-level statements.
+- The mode-matched construction removes small-scale power as well as coarsening the grid. Those
+  are both "resolution" but they are not separated here.
+- n_R=30 at both resolutions, so the filter grids differ in absolute scale (R_min differs by 2)
+  while the number of steps does not.
+- Only the Gaussian ICs were tested, and only P1 and PR4.
