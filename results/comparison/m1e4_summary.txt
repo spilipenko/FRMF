@@ -1,0 +1,75 @@
+Baldi f_NL tanh -1e4: simulation vs Methods P1, P4, PR4
+========================================================
+N=512, L=100 h-1 Mpc, seed 1, n_R=30, ONE realization, CPU, tabulated Planck z=99 P(k),
+ODETableBarrier(1.0) for P4/PR4. Simulation: ONE finished box (s1); s2 was still running.
+
+Data: results/comparison/m1e4_methods.h5, sim_mf_m1e4.h5   Plot: m1e4_methods.pdf
+Scripts: scripts/m1e4_p1_p4_pr4.jl, scripts/extract_sim_mf.jl, scripts/plot_m1e4.jl
+
+The model is make_fnl_tanh(-1e4, -10.0; k0_Mpc=0.05, n_ng=2) -- BOTH tanh arguments mirrored,
+matching scripts/make_ics_baldi_tab.jl line 100. Negating only the amplitude would be a
+different model from the one the simulation evolved.
+
+Median ratio to the simulation
+--------------------------------------------------------------------------
+z       bins    P1         P4         PR4
+5.0     5       1.750      0.493      0.493
+0.0     23      1.282      0.758      0.850
+
+For reference, the same methods on Gaussian and +1e4 ICs (same seed, same settings):
+  Gaussian   z=5: P1 1.200, P4 0.464, PR4 0.475     z=0: P1 1.091, P4 0.791, PR4 0.908
+  +1e4       z=5:           P4 0.776, PR4 0.804     z=0:           P4 0.820, PR4 0.913
+
+The -1e4 ratios sit close to the Gaussian ones at both redshifts. The methods' errors are
+therefore not strongly model-dependent: whatever is wrong at z=5 is wrong by a similar factor
+whether the initial conditions are Gaussian or strongly non-Gaussian of either sign. P1 again
+overshoots and P4 again undershoots, in the same proportions.
+
+PR4 is identical to P4 at z=5 (91 halos each, identical catalogue) and gains the same ~10% at
+z=0 (0.758 -> 0.850) that it gained on Gaussian and +1e4 ICs. This is the expected behaviour
+given the earlier decomposition: PR's only operative change is the enlarged claim radius, which
+does nothing at high redshift because peaks there clear the barrier only near the scale that
+resolved them.
+
+Halo counts inside the mass grid
+--------------------------------------------------------------------------
+z       P1       P4      PR4     simulation   simulation, all masses
+5.0     441      91      91      217          23315
+0.0     71521    43631   42986   58198        345086
+
+The last column is the warning. At z=5 the -1e4 model suppresses massive halos so strongly that
+only 217 of the simulation's 23315 isolated halos reach the grid's first bin (113 particles,
+7.4e10 h-1 Msun) -- 99% of the catalogue lies below the mass range FRMF covers. The z=5 panel
+therefore rests on 5 occupied bins and a few hundred objects per side. Treat it as indicative.
+
+Non-Gaussian response n(-1e4)/n(gaussian), median over mass bins
+--------------------------------------------------------------------------
+z       bins    P1         P4         PR4        simulation
+5.0     5       0.0162     0.0169     0.0164     0.0132
+0.0     23      1.0571     0.9571     0.9911     0.9949
+
+At z=5 the model suppresses the mass function by a factor of 60-75. All three methods reproduce
+that suppression to within ~25%, predicting 0.0162-0.0169 against the simulated 0.0132.
+
+The sign cross-check is the useful part. Putting it beside the +1e4 result:
+  +1e4 at z=5:  FRMF response / simulated response = 1.66 (P4)   -- too many halos
+  -1e4 at z=5:  FRMF response / simulated response = 1.28 (P4)   -- too few halos removed
+
+Both biases point the SAME way: FRMF predicts more halos relative to its own Gaussian run than
+the simulation does, whichever sign the non-Gaussianity has. So this is not a symmetric
+"response too strong" error, which would overshoot for +1e4 and undershoot for -1e4. It is a
+one-directional bias in n_NG/n_G, and it is smaller for the negative model (28%) than for the
+positive one (66%).
+
+Caveats
+--------------------------------------------------------------------------
+- ONE simulation box, so the band on the plot is Poisson on counts, not box-to-box scatter, and
+  understates the true uncertainty. The Gaussian reference used in the response table above is
+  an 8-box mean, so the two sides of that ratio are not matched in sampling.
+- The m1e4 z=5 snapshot sits at z=4.99560 against the Gaussian/+1e4 runs' z=4.99898, and FRMF
+  was run at 4.99898. The implied delta_c difference is ~0.05%, which at d ln n/d ln B = -8
+  propagates to ~0.4% in n -- negligible here, but recorded because the snapshot redshifts are
+  not identical across variants.
+- 5 occupied bins at z=5, 217 simulated halos in-grid. The z=5 row of every table above is
+  low-statistics; the z=0 row rests on 23 bins and ~58k halos.
+- n_R=30, one FRMF realization, no error bars on the FRMF curves.
