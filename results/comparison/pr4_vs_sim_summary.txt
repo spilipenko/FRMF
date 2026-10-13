@@ -1,0 +1,98 @@
+Method PR4 (peak-radius, FRMF_PR.md) vs P4 and the simulations
+===============================================================
+N=512, L=100 h-1 Mpc, seed 1, n_R=30, ONE realization, CPU, tabulated Planck z=99 P(k),
+ODETableBarrier(1.0). Simulations: 8 Gaussian boxes, 5 Baldi tanh +1e4 boxes, snapshots 0 and 3.
+
+Implementation: src/PeakRadius.jl (`compute_pr`), barrier pluggable exactly as in `compute_pp`,
+so PR1/PR2/PR3/PR4 are available; 12 unit tests in test/runtests.jl.
+Data: results/comparison/pr4_vs_sim.h5   Plot: pr4_vs_sim.pdf
+Scripts: scripts/pr4_vs_sim.jl, scripts/plot_pr4_vs_sim.jl
+
+The method records, for every cell, the largest radius Rmax at which it ever cleared the
+barrier, accepts a peak candidate if Rmax > 0, and claims a sphere of radius Rmax (FRMF_PR.md
+steps 4e/4f, as clarified 2026-10-13). P4 instead accepts only where the cell clears the barrier
+at the filter scale it was found at, and claims at that scale.
+
+Median ratio to the simulation mean
+--------------------------------------------------------------------------
+case       z       PR4 (Rmax)   P4           PR4 :current   SMT
+gaussian   5.0     0.475        0.464        0.464          1.526
+gaussian   0.0     0.908        0.791        0.791          1.175
+p1e4       5.0     0.804        0.776        0.776          -
+p1e4       0.0     0.913        0.820        0.817          -
+
+PR4 improves on P4 at z=0 (0.791 -> 0.908 Gaussian, 0.820 -> 0.913 for +1e4) and is essentially
+unchanged at z=5 (0.464 -> 0.475). The z=5 deficit, which is the actual outstanding problem, is
+untouched.
+
+Decomposition: which half of the modification does the work
+--------------------------------------------------------------------------
+PR changes two things at once -- the acceptance rule (enlarged candidate set) and the claim
+radius. The `:current` control keeps the new acceptance rule but claims at the filter scale, so
+the two separate cleanly:
+
+case       z       PR4/P4      candidate set    radius effect
+                               (:current/P4)    (Rmax/:current)
+gaussian   5.0     1.008       1.000            1.008
+gaussian   0.0     1.106       1.000            1.109
+p1e4       5.0     1.000       1.000            1.000
+p1e4       0.0     1.052       1.000            1.052
+
+The enlarged candidate set does NOTHING -- 1.000 in all four cases. Halo counts confirm it:
+4418 vs P4's 4419 at z=5, 43976 vs 43946 at z=0, differences of <0.1% attributable to the
+changed processing order (PR sorts by delta at each peak's own Rmax, P4 by delta at the current
+scale), not to any peak being newly admitted.
+
+This is not a null result by accident, it is forced by the geometry. For a peak, delta_R rises
+monotonically as R falls, because wider smoothing mixes in more surrounding underdense material.
+So once a cell clears the barrier at some radius it keeps clearing it at every smaller radius,
+and "cleared the barrier at some R >= R_i" is the same condition as "clears it at R_i". The
+candidate sets coincide identically. Measured directly at N=128/L=100/z=0, 11.7% of candidates
+do carry Rmax > R_current (median Rmax/R = 1.13, max 1.86) -- those are peaks that cleared the
+barrier at a larger radius without being a local maximum there -- but they would have been
+admitted at the current scale anyway. The Rmax bookkeeping changes their SIZE, not their
+admission.
+
+So the whole of PR's effect is the claim radius, and it is redshift-asymmetric: +0.8% at z=5
+against +11% at z=0 (Gaussian). At high redshift peaks clear the barrier only at small radii
+(the threshold is high and peaks are rare), so Rmax is close to the scale that resolved them and
+there is nothing for the enlargement to do. At z=0 the barrier is cleared over a wide range of
+radii, Rmax is substantially larger than the detection scale, and masses shift up.
+
+Halo counts drop as expected when radii grow (more exclusion): 43976 -> 41571 Gaussian z=0,
+41409 -> 39220 for +1e4. The mass function nevertheless rises, because the surviving halos move
+to higher mass bins. Claimed mass fraction of the box stays physical throughout (0.006 at z=5,
+0.39-0.41 at z=0).
+
+Non-Gaussian response, per mass bin (1.0 = matches the simulation)
+--------------------------------------------------------------------------
+z      bins   PR4 (Rmax)             P4
+5.0    8      1.630  [1.37, 2.78]    1.658  [1.39, 2.78]
+0.0    19     1.014  [0.97, 1.37]    1.029  [0.98, 1.27]
+
+Unchanged within noise. PR4 still overpredicts the z=5 non-Gaussian response by 63%, as P4 does
+by 66%. The modification does not touch this failure mode -- consistent with it acting only on
+patch sizes, which the Gaussian and non-Gaussian runs share.
+
+Assessment
+--------------------------------------------------------------------------
+PR4 is a modest, real improvement over P4 at z=0 and no improvement at z=5. It does not address
+the two outstanding problems (the high-z amplitude deficit and the overpredicted high-z
+non-Gaussian response), both of which the nu^2 analysis attributes to the barrier rather than to
+patch geometry.
+
+The useful by-product is the null result on the acceptance rule. If the intent of FRMF_PR.md was
+that peaks are being missed because the filter scale that resolves them is not where they clear
+the barrier, that is measurably not happening: no peak is newly admitted, for a structural
+reason (monotonic delta_R). Only the radius assignment was ever in play.
+
+Caveats
+--------------------------------------------------------------------------
+- ONE realization per cell, against 8-box (Gaussian) and 5-box (p1e4) simulation means; the z=5
+  high-mass tail holds tens of halos per box.
+- n_R=30. Rmax is quantised to the filter grid, so the radius enlargement is coarse -- a peak's
+  true maximal clearing radius lies between grid points and PR4 rounds it down to the nearest.
+  A continuous root-find (as BM96 does, see PEAKPATCH_BM96_PLAN.md) would enlarge radii further
+  and is NOT what this implementation does.
+- p1e4 uses 5 of 8 simulation boxes.
+- Only PR4 was run at production size. PR1/PR2/PR3 exist and are tested but were not run here.

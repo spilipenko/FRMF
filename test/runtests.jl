@@ -1724,3 +1724,48 @@ end
     # even with a huge upper bracket (confirms it's not just delta_hi too small).
     @test isinf(shape_delta_coll(1.0, 0.0, eds, gs_eds; delta_hi=100*1.686))
 end
+
+@testset "Method PR (peak-radius): compute_pr" begin
+    c = planck2015()
+    N, L, z, nR, seed = 48, 40.0, 1.0, 12, 5
+
+    @test_throws ArgumentError compute_pr(N, L, z, c; n_R=nR, Nreal=1, seed=seed,
+                                          radius_mode=:nonsense)
+
+    r = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    @test r.radius_mode === :rmax                    # the spec's rule is the default
+    @test r.M == mass_from_R.(r.R, Ref(c))           # same grid convention as compute_pp
+    @test r.n_halos_mean > 0
+    @test all(isfinite, r.n) && all(>=(0), r.n)
+
+    # Deterministic: same seed and field must reproduce bit-for-bit.
+    r2 = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    @test r2.n == r.n && r2.n_halos_mean == r.n_halos_mean
+
+    # Mass budget. Patches are disjoint (cells are claimed once), so the total claimed mass
+    # cannot exceed the box mass -- the invariant that would break if a halo were recorded
+    # with its nominal volume instead of its actually-claimed cell count.
+    dlnM = log(r.M[end]/r.M[1])/(length(r.M)-1)
+    @test 0 < sum(r.n .* r.M) * dlnM / rho_bar_m(c) <= 1.0
+
+    # :rmax claims a sphere of the peak's maximal barrier-clearing radius, which is never
+    # smaller than the scale it was found at, so it cannot claim less total mass than
+    # :current on the same field.
+    rc = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
+                    radius_mode=:current)
+    @test rc.radius_mode === :current
+    @test sum(r.n .* r.M) >= sum(rc.n .* rc.M) * (1 - 1e-12)
+
+    # The barrier stays pluggable, as for compute_pp: PR1 (spherical) must admit at least as
+    # many halos as PR4, whose T(u,s) >= 1 can only raise the threshold.
+    r1 = compute_pr(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
+    @test r1.n_halos_mean >= r.n_halos_mean
+
+    # Growth consistency, as for P1-P4: n(M) at z must equal n(M) at z=0 in a cosmology with
+    # sigma_8 -> sigma_8*D(z). Catches a stray D(z) anywhere in the new acceptance path.
+    D  = growth_factor(z, c)
+    c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
+    rz = compute_pr(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    @test rz.n_halos_mean == r.n_halos_mean
+    @test rz.n == r.n
+end
