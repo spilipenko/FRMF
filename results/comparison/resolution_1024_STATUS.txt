@@ -1,0 +1,64 @@
+N=1024 resolution test -- status: INCOMPLETE, host crashed 2026-10-15
+=====================================================================
+Target: Methods P1 and PR4 on Gaussian ICs, L=100, z=5 and z=0, at N=1024, compared against
+N=512, to extend the N=256-vs-512 resolution check (resolution_test_summary.txt).
+
+What happened
+--------------------------------------------------------------------------
+The second GPU host (sergey@192.168.1.14, Ryzen AI MAX+ 395 / Radeon 8060S, 123 GB unified,
+GTT pool 124 GiB, same amdgpu.gttsize/ttm.pages_limit retune as imba2) was updated to the
+current FRMF and the run was launched on GPU. It completed both N=1024 P1 units:
+
+    N=1024  P1  z=4.999    72 s   halos=185415   massfrac=0.0481
+    N=1024  P1  z=0.000    58 s   halos=357181   massfrac=0.5988
+    (GTT at that point: 22.3 GiB)
+
+It then started the first N=1024 PR4 unit and the host dropped off the network entirely
+(ARP FAILED, absent from a full subnet sweep; the local network and imba2 were unaffected).
+It did not come back. The machine cannot be power-cycled remotely.
+
+Likely cause: PR4 at N=1024 needs roughly 58 GiB of device arrays plus ~27 GiB of host arrays
+that P4 does not have (Rmax, DeltaAtRmax, crit_prev, claimed), against 123 GB total, and the
+script additionally held the N=1024 field (4.3 GiB) for the whole run. GTT pages are pinned
+kernel memory, so exhausting them can take the host down rather than raising a clean Julia OOM.
+This is consistent with the timing but is NOT proven -- no console or journal was recoverable.
+
+What was lost, and why
+--------------------------------------------------------------------------
+Both N=1024 P1 mass functions. The script wrote its HDF5 only after every configuration had
+finished, so two completed units died with the host. Only the halo counts above survive, from
+the log that was read before the crash; the n(M) arrays are gone.
+
+Fix applied
+--------------------------------------------------------------------------
+scripts/resolution_1024.jl now runs ONE (N, cfg, method, z) unit per process:
+  julia --project=. scripts/resolution_1024.jl --unit 1024:hi:P1:1
+  julia --project=. scripts/resolution_1024.jl --status
+  julia --project=. scripts/resolution_1024.jl --collect
+  bash scripts/run_resolution_1024.sh        # driver: runs all missing units, resumable
+Each unit writes its own part file under results/comparison/res1024_parts/ immediately (via a
+temp file plus rename, so a crash mid-write cannot fake a finished unit) and exits, returning
+all memory to the OS. Re-running skips finished units, so a reboot costs at most the unit in
+flight. The field is regenerated per unit instead of held across units, which also lowers the
+peak. The driver orders units cheapest-first (P1 before PR4, N=512 before N=1024) so a crash in
+the memory-hungry units cannot cost results that were already obtainable, and it refuses to
+start if any gadget/rockstar process is running.
+
+To resume when the host is back
+--------------------------------------------------------------------------
+  rsync -az --exclude='.git/' --exclude='.CondaPkg/' --exclude='results/simulations/' \
+        --exclude='results/ics*/' ./ sergey@<ip>:~/work/FRMF/
+  ssh sergey@<ip> 'cd ~/work/FRMF && setsid nohup bash scripts/run_resolution_1024.sh \
+        /tmp/res1024.log < /dev/null &'
+then copy back results/comparison/res1024_parts/ and run --collect locally.
+
+If the N=1024 PR4 units crash the host again, that confirms the memory diagnosis; the P1 units
+and all N=512 units will already be safely on disk, and the options then are to run PR4 at
+N=1024 with a smaller n_R, or to accept P1-only at that resolution.
+
+Note on the other host: imba2 was running a gadget simulation (baldi_tab_fnl_tanh_m1e4_s6,
+31 GiB GTT) and was deliberately not used -- a 58 GiB allocation there would likely have
+OOM-killed it, as happened once before.
+
+The remote's own pre-sync uncommitted files were backed up to
+~/work/FRMF/.rsync_backup_20261015/ on that host before the sync (14 files, 2.4 MB).
