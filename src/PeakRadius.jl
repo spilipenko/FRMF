@@ -13,27 +13,58 @@ using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!
 
 export compute_pr
 
-# Record, for every cell, the LARGEST smoothing radius at which it exceeded the barrier,
-# together with the smoothed density it had there. Called once per R step with R
-# decreasing, so the `Rmax[i] < R32` guard fires only the first time a cell passes --
-# which is exactly the largest R, since the sequence is descending. Written as an explicit
-# guard rather than relying on the descent so the pass is order-independent.
+# Record, for every cell, the radius at which it crosses the barrier, and carry the previous
+# step's margin so that crossing can be located BETWEEN grid points.
+#
+# The margin is g_i(y) = delta_{R_i}(y) - B_{R_i}(y); the cell clears the barrier when g > 0.
+# delta_R at a peak rises monotonically as R falls, so each cell crosses g=0 exactly once.
+# Taking Rmax = R_i at the first grid radius with g_i > 0 FLOORS that crossing to the grid and
+# makes every patch systematically too small: one grid step is exactly one mass bin (dlnM =
+# 3 dlnR), a mass factor 1.47 at n_R=30, which at the z=5 slope is a factor ~2 in n(M).
+#
+# So interpolate g linearly in ln R between the bracketing samples and solve g = 0:
+#     t = g_prev/(g_prev - g),   ln Rmax = ln R_prev + t (ln R - ln R_prev)
+# With g_prev <= 0 < g this gives t in [0,1], hence R <= Rmax <= R_prev: never smaller than the
+# floored value, never more than one grid step above it.
+#
+# `first_step` handles the largest radius, where there is no previous sample: a cell already
+# above the barrier there has its true crossing outside the grid, so it stays floored at R_1.
+# `interp=false` restores the plain flooring, kept as the control for measuring the bias.
+#
+# DeltaAtRmax deliberately stores delta at the grid radius where the crossing was DETECTED, not
+# the interpolated delta at Rmax -- the latter equals the barrier by construction and so carries
+# no ordering information (for a constant barrier it would be identical for every peak).
+@inline function _assign_rmax(g::Float32, gp::Float32, R32::Float32, lnR::Float32,
+                               lnR_prev::Float32, first_step::Bool, interp::Bool)
+    (!interp || first_step) && return R32
+    t = gp / (gp - g)            # gp <= 0 < g, so the denominator is strictly negative
+    return exp(lnR_prev + t * (lnR - lnR_prev))
+end
+
 function _update_rmax!(Rmax::Array{Float32,3}, DeltaAtRmax::Array{Float32,3},
-                        delta_R::Array{Float32,3}, thr::Array{Float32,3}, R32::Float32)
+                        crit_prev::Array{Float32,3}, delta_R::Array{Float32,3},
+                        thr::Array{Float32,3}, R32::Float32, lnR::Float32, lnR_prev::Float32,
+                        first_step::Bool, interp::Bool)
     @inbounds Threads.@threads :static for i in eachindex(Rmax)
-        if Rmax[i] < R32 && delta_R[i] > thr[i]
-            Rmax[i] = R32
+        g = delta_R[i] - thr[i]
+        if Rmax[i] <= 0.0f0 && g > 0.0f0
+            Rmax[i] = _assign_rmax(g, crit_prev[i], R32, lnR, lnR_prev, first_step, interp)
             DeltaAtRmax[i] = delta_R[i]
         end
+        crit_prev[i] = g
     end
 end
 function _update_rmax!(Rmax::Array{Float32,3}, DeltaAtRmax::Array{Float32,3},
-                        delta_R::Array{Float32,3}, thr::Float32, R32::Float32)
+                        crit_prev::Array{Float32,3}, delta_R::Array{Float32,3},
+                        thr::Float32, R32::Float32, lnR::Float32, lnR_prev::Float32,
+                        first_step::Bool, interp::Bool)
     @inbounds Threads.@threads :static for i in eachindex(Rmax)
-        if Rmax[i] < R32 && delta_R[i] > thr
-            Rmax[i] = R32
+        g = delta_R[i] - thr
+        if Rmax[i] <= 0.0f0 && g > 0.0f0
+            Rmax[i] = _assign_rmax(g, crit_prev[i], R32, lnR, lnR_prev, first_step, interp)
             DeltaAtRmax[i] = delta_R[i]
         end
+        crit_prev[i] = g
     end
 end
 
@@ -71,8 +102,8 @@ end
 """
     compute_pr(N, L, z, cosmo; n_R=30, seed=42, Nreal=1, generator=generate_field,
                paired=false, barrier=ConstantBarrier(), f_min=0.2, radius_mode=:rmax,
-               fftw_threads=1, to_device=identity, show_progress=false, verbose=false)
-        -> NamedTuple
+               interpolate=true, fftw_threads=1, to_device=identity, show_progress=false,
+               verbose=false) -> NamedTuple
 
 Method PR (peak-radius), the modification of Method P specified in `FRMF_PR.md`. Method P
 accepts a peak only where it exceeds the barrier at the *smoothing* radius it was found at;
@@ -85,6 +116,15 @@ Signature, barrier handling, `paired`, `to_device` and return fields all match `
 only the acceptance rule and the claim radius differ. Barriers are pluggable exactly as
 there, so PR1/PR2/PR3/PR4 are `ConstantBarrier`/`ESPTauBarrier`/`DeformationBarrier`/
 `ODETableBarrier`.
+
+**`interpolate`** (default `true`) locates each cell's barrier crossing BETWEEN filter-grid
+points, by linear interpolation in `ln R` of the margin `delta_R - B_R` against the previous
+step's value. Without it `Rmax` is floored to the grid, which biases every patch small by up to
+one full grid step -- and since `dlnM = 3 dlnR` exactly, one step is one whole mass bin (a mass
+factor 1.47 at `n_R=30`, i.e. a factor ~2 in `n(M)` at the z=5 slope). Set `interpolate=false`
+to recover the floored behaviour; it is the control for measuring that bias, not a recommended
+mode. The largest radius stays floored either way, since a cell already above the barrier there
+has its crossing outside the grid.
 
 **`radius_mode`** selects the claim radius. `:rmax` (default) is the method as specified:
 claim a sphere of radius `Rmax[x]` and normalise `f_min` by `(4/3)pi Rmax[x]^3`
@@ -107,6 +147,7 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                      barrier::AbstractBarrier=ConstantBarrier(),
                      f_min::Float64=0.2,
                      radius_mode::Symbol=:rmax,
+                     interpolate::Bool=true,
                      fftw_threads::Int=1,
                      to_device=identity,
                      show_progress::Bool=false,
@@ -141,6 +182,7 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     claimed     = Array{Bool}(undef, N, N, N)
     Rmax        = Array{Float32}(undef, N, N, N)
     DeltaAtRmax = Array{Float32}(undef, N, N, N)
+    crit_prev   = Array{Float32}(undef, N, N, N)
     prev = [i == 1 ? N : i - 1 for i in 1:N]
     next = [i == N ? 1 : i + 1 for i in 1:N]
     newly_buf = Int[]
@@ -154,18 +196,25 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     mode_str = paired ? "paired" : "unpaired"
     println("  Running Method PR (peak-radius/$(barrier_name(barrier))): N=$N, L=$L h-1 Mpc, " *
             "Nreal=$Nreal ($mode_str), z=$z, f_min=$f_min, radius_mode=$radius_mode, " *
+            "interpolate=$interpolate, " *
             "jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     function _pr_pass(dh_dev, norm, r)
         fill!(claimed, false)
         fill!(Rmax, 0.0f0)
         fill!(DeltaAtRmax, 0.0f0)
+        fill!(crit_prev, 0.0f0)
         reset!(barrier, r, seed)
         masses = Float64[]
 
         for i in n_R:-1:1
             R = R_arr[i]
             R32 = Float32(R)
+            # R_arr is ascending, so the loop runs from the largest radius down; the "previous,
+            # larger" sample is index i+1.
+            first_step = (i == n_R)
+            lnR      = Float32(log(R))
+            lnR_prev = first_step ? lnR : Float32(log(R_arr[i+1]))
             smooth_field_into!(delta_R, work_hat, dh_dev, k_dev, R, N, norm, irfft_plan)
             thr = compute_step!(barrier, dh_dev, k_dev, norm, i, sigma_arr, R)
             delta_R_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
@@ -174,13 +223,16 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             if thr === nothing
                 thr_z = compute_threshold!(barrier, i, sigma_arr, R, Dz)
                 thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
-                _update_rmax!(Rmax, DeltaAtRmax, delta_R_cpu, thr_cpu, R32)
+                _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
+                              lnR, lnR_prev, first_step, interpolate)
             elseif thr isa Float32
-                _update_rmax!(Rmax, DeltaAtRmax, delta_R_cpu, thr * Dz_inv, R32)
+                _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr * Dz_inv, R32,
+                              lnR, lnR_prev, first_step, interpolate)
             else
                 thr_cpu = thr isa Array{Float32,3} ? thr : Array(thr)
                 thr_cpu .*= Dz_inv
-                _update_rmax!(Rmax, DeltaAtRmax, delta_R_cpu, thr_cpu, R32)
+                _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
+                              lnR, lnR_prev, first_step, interpolate)
             end
 
             # Steps 4b/4d: peaks at this scale, among unclaimed cells with Rmax > 0.
@@ -228,7 +280,7 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     return (R=R_arr, M=M_arr, n=n_arr, n_std=n_std_arr,
             n_halos_mean=mean(nhalo_per),
             A=A, dc=dc, f_min=f_min, barrier_name=barrier_name(barrier),
-            radius_mode=radius_mode, k_min=2π/L, k_nyq=π*N/L)
+            radius_mode=radius_mode, interpolate=interpolate, k_min=2π/L, k_nyq=π*N/L)
 end
 
 end # module

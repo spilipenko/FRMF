@@ -1768,4 +1768,28 @@ end
     rz = compute_pr(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
     @test rz.n_halos_mean == r.n_halos_mean
     @test rz.n == r.n
+
+    # --- sub-grid interpolation of Rmax ---
+    @test r.interpolate === true                 # interpolating is the spec's rule, so default
+    rf = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
+                    interpolate=false)
+    @test rf.interpolate === false
+    mass(x) = sum(x.n .* x.M)
+    # Interpolation can only move a crossing to a LARGER radius than the floored grid value,
+    # and never by more than one grid step. So total claimed mass rises, but by at most the
+    # one-step mass factor exp(3*dlnR) -- which is exactly one mass bin, since dlnM = 3*dlnR.
+    dlnR = log(r.R[end]/r.R[1])/(length(r.R)-1)
+    @test mass(r) >= mass(rf) * (1 - 1e-12)
+    @test mass(r) <= mass(rf) * exp(3*dlnR)
+    @test isapprox(log(r.M[end]/r.M[1])/(length(r.M)-1), 3*dlnR; rtol=1e-12)  # grids locked
+
+    # Interpolation must not break the growth-consistency invariant either.
+    rzi = compute_pr(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    @test rzi.n == r.n
+
+    # A spherical barrier exercises the scalar-threshold branch of _update_rmax!.
+    r1f = compute_pr(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed,
+                     interpolate=false)
+    @test mass(r1) >= mass(r1f) * (1 - 1e-12)
+    @test mass(r1) <= mass(r1f) * exp(3*dlnR)
 end

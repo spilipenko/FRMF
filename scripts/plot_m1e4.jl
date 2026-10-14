@@ -135,10 +135,13 @@ gP1 = nq[findfirst(==("P1"), tg),:,:]
 gP4 = h5open(joinpath(R,"p4_us.h5"),"r") do f
     [binmass(read(f["gaussian_z5"]["M"])), binmass(read(f["gaussian_z0"]["M"]))]
 end
-nPR, modes = h5open(joinpath(R,"pr4_vs_sim.h5"),"r") do f
-    (read(f["n"]), read(f["mode_tags"]))
+nPR, modes, itp = h5open(joinpath(R,"pr4_vs_sim.h5"),"r") do f
+    (read(f["n"]), read(f["mode_tags"]), read(f["interp"]))
 end
-gPR4 = nPR[findfirst(==("rmax"), modes),1,:,:]
+# m1e4_methods.h5 was produced before sub-grid interpolation of Rmax existed, so pair it with
+# the FLOORED Gaussian run -- mixing an interpolated denominator with a floored numerator would
+# put a spurious ~30% into the non-Gaussian response at z=5.
+gPR4 = nPR[findfirst(!, itp), findfirst(==("rmax"), modes), 1, :, :]
 nsg, csg, zg = h5open(joinpath(R,"gaussian_audit.h5"),"r") do f
     (read(f["n_sim"]), read(f["counts_sim"]), read(f["z"]))
 end

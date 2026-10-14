@@ -1,5 +1,8 @@
 Method PR4 (peak-radius, FRMF_PR.md) vs P4 and the simulations
 ===============================================================
+UPDATED 2026-10-14: PR now interpolates the barrier crossing between filter-grid points
+(FRMF_PR.md step 4c). Numbers below are the interpolated results; the floored ones are kept
+alongside as the control. See "Sub-grid interpolation of Rmax" at the end.
 N=512, L=100 h-1 Mpc, seed 1, n_R=30, ONE realization, CPU, tabulated Planck z=99 P(k),
 ODETableBarrier(1.0). Simulations: 8 Gaussian boxes, 5 Baldi tanh +1e4 boxes, snapshots 0 and 3.
 
@@ -15,15 +18,15 @@ at the filter scale it was found at, and claims at that scale.
 
 Median ratio to the simulation mean
 --------------------------------------------------------------------------
-case       z       PR4 (Rmax)   P4           PR4 :current   SMT
-gaussian   5.0     0.475        0.464        0.464          1.526
-gaussian   0.0     0.908        0.791        0.791          1.175
-p1e4       5.0     0.804        0.776        0.776          -
-p1e4       0.0     0.913        0.820        0.817          -
+case       z       PR4 interp   PR4 floored   gain    P4      SMT
+gaussian   5.0     0.637        0.475         1.340   0.464   1.526
+gaussian   0.0     0.926        0.908         1.021   0.791   1.175
+p1e4       5.0     1.031        0.804         1.283   0.776   -
+p1e4       0.0     0.932        0.913         1.021   0.820   -
 
-PR4 improves on P4 at z=0 (0.791 -> 0.908 Gaussian, 0.820 -> 0.913 for +1e4) and is essentially
-unchanged at z=5 (0.464 -> 0.475). The z=5 deficit, which is the actual outstanding problem, is
-untouched.
+With Rmax floored to the grid, PR4 improved on P4 at z=0 (0.791 -> 0.908) and not at all at z=5
+(0.464 -> 0.475). Sub-grid interpolation changes that: it adds 34% at z=5 and 2% at z=0, taking
+Gaussian PR4 from 0.475 to 0.637 and the +1e4 case from 0.804 to 1.031.
 
 Decomposition: which half of the modification does the work
 --------------------------------------------------------------------------
@@ -96,3 +99,44 @@ Caveats
   and is NOT what this implementation does.
 - p1e4 uses 5 of 8 simulation boxes.
 - Only PR4 was run at production size. PR1/PR2/PR3 exist and are tested but were not run here.
+
+Sub-grid interpolation of Rmax (added 2026-10-14)
+--------------------------------------------------------------------------
+Flooring Rmax to the filter grid made every patch systematically too small. Since dlnM = 3*dlnR
+exactly, one grid step is one whole mass bin -- a mass factor 1.4744 at n_R=30. The crossing is
+now located between grid points by linear interpolation of the margin g = delta_R - B_R in ln R
+against the previous step's value (held in a new crit_prev array):
+    t = g_prev/(g_prev - g),   ln Rmax = ln R_prev + t (ln R - ln R_prev)
+which is bounded, R_i <= Rmax <= R_{i-1}. The largest radius stays floored, since a cell already
+above the barrier there has its crossing outside the grid. `interpolate=false` recovers the old
+behaviour and is the control used for the table above.
+
+The measured mass gain is 1.19 at z=5 (claimed volume fraction 0.0064 -> 0.0076) and 1.075 at
+z=0 (0.3904 -> 0.4197), against a one-step ceiling of 1.4744. So the mean crossing sits close to
+half a grid step above the floored value at z=5 -- which is what
+results/comparison/radius_quantisation_estimate.txt assumed.
+
+That estimate's predictions, checked against the run:
+  Gaussian z=5   predicted 0.664 (half bin)   measured 0.637   -- good
+  Gaussian z=0   predicted 1.088 (half bin)   measured 0.926   -- overpredicted
+The z=5 agreement is the meaningful one: there patches fill 0.6% of the box, so the pure
+rescaling M -> M*f^3 the estimate assumed is accurate. At z=0 patches fill 39-42%, enlarged radii
+overlap more, and exclusion absorbs most of the gain (2% instead of the predicted 9%) while the
+halo count drops from 41571 to 38487. The estimate flagged exactly this and the run confirms it.
+
+Consequences:
+- PR4's z=5 Gaussian deficit is roughly a third quantisation. 0.475 -> 0.637 closes about 30% of
+  the gap to 1.0; the rest is not radius quantisation.
+- The +1e4 case at z=5 now sits at 1.031, i.e. on the simulations. Taken with the Gaussian 0.637
+  this makes the non-Gaussian response WORSE in the sense that matters: the per-bin response
+  ratio is 1.542 against P4's 1.658, barely improved, because numerator and denominator move by
+  different amounts.
+- The interpolation is NOT a universal improvement, as predicted. It shifts every method, and P1
+  was already 20% high at z=5. It should be expected to worsen P1 correspondingly; that has not
+  been run.
+- The outstanding claim still to test is that interpolation should flatten the n_R dependence,
+  since the flooring bias scales as 1/n_R. Not yet done.
+
+Caveat on the m1e4 comparison: results/comparison/m1e4_methods.h5 predates this change, so
+scripts/plot_m1e4.jl deliberately pairs it with the FLOORED Gaussian run. Mixing an interpolated
+denominator with a floored numerator would inject a spurious ~30% at z=5.

@@ -14,13 +14,15 @@ R = joinpath(@__DIR__, "..", "results", "comparison")
 outdir = length(ARGS) >= 1 ? ARGS[1] : R
 mkpath(outdir)
 
-M, ZS, nPR, ictags, modes, Nn, Ll, nR = h5open(joinpath(R,"pr4_vs_sim.h5"),"r") do f
+M, ZS, nPR, ictags, modes, itp, Nn, Ll, nR = h5open(joinpath(R,"pr4_vs_sim.h5"),"r") do f
     (read(f["M"]), read(f["z"]), read(f["n"]), read(f["ic_tags"]), read(f["mode_tags"]),
-     read(HDF5.attributes(f)["N"]), read(HDF5.attributes(f)["L"]),
+     read(f["interp"]), read(HDF5.attributes(f)["N"]), read(HDF5.attributes(f)["L"]),
      read(HDF5.attributes(f)["n_R"]))
 end
-nPR_rmax = nPR[findfirst(==("rmax"), modes),:,:,:]
-nPR_cur  = nPR[findfirst(==("current"), modes),:,:,:]
+iT = findfirst(identity, itp); iF = findfirst(!, itp); irm = findfirst(==("rmax"), modes)
+nPR_rmax = nPR[iT,irm,:,:,:]                       # the method: interpolated Rmax
+nPR_flr  = nPR[iF,irm,:,:,:]                       # same, Rmax floored to the filter grid
+nPR_cur  = nPR[iT,findfirst(==("current"), modes),:,:,:]
 
 Mg, zg, nsim_g, smt_g, cnt_g = h5open(joinpath(R,"gaussian_audit.h5"),"r") do f
     (read(f["M"]), read(f["z"]), read(f["n_sim"]), read(f["n_smt"]), read(f["counts_sim"]))
@@ -51,9 +53,9 @@ CASES = [(1,1,"Gaussian"), (1,2,"Gaussian"), (2,1,"Baldi \$+10^4\$"), (2,2,"Bald
 fig = plt.figure(figsize=(16.5, 8.2))
 for (p,(ic,iz,icnm)) in enumerate(CASES)
     ns, zr, nbox = simfor(ic); js = izsim(zr, ZS[iz]); sm, se = boxstat(ns, js)
-    curves = [("P4 (filter scale)",   nP4[(ictags[ic],iz)], "#c2381f", "-",  1.9, "^"),
-              ("PR4 (\$R_{\\max}\$)",  nPR_rmax[ic,iz,:],    "#1f77b4", "-",  2.2, "o"),
-              ("PR4 :current (ctrl)", nPR_cur[ic,iz,:],     "#6fb3e0", "--", 1.4, "")]
+    curves = [("P4 (filter scale)",       nP4[(ictags[ic],iz)], "#c2381f", "-",  1.9, "^"),
+              ("PR4 (\$R_{\\max}\$ floored)", nPR_flr[ic,iz,:],  "#6fb3e0", "--", 1.5, ""),
+              ("PR4 (\$R_{\\max}\$ interp.)", nPR_rmax[ic,iz,:], "#1f77b4", "-",  2.2, "o")]
     ax = fig.add_subplot(2, 4, p)
     ax.errorbar(M, mask(sm), yerr=se, color="black", lw=1.8, ls="--", marker="s", ms=4,
                 capsize=2, zorder=10, label="simulation ($nbox boxes)")
@@ -88,21 +90,23 @@ for (p,(ic,iz,icnm)) in enumerate(CASES)
     p == 1 && ax2.set_ylabel("\$n / n_{\\rm sim}\$")
     ax2.grid(true, which="major", alpha=0.25)
 end
-fig.suptitle("Method PR4 (peak-radius: each peak claims its maximal barrier-clearing radius) " *
-             "vs P4 and simulations (N=$Nn, L=$(Int(Ll)), \$n_R\$=$nR, one realization)",
-             fontsize=12)
+fig.suptitle("Method PR4 (each peak claims its maximal barrier-clearing radius), with and " *
+             "without sub-grid interpolation of \$R_{\\max}\$ " *
+             "(N=$Nn, L=$(Int(Ll)), \$n_R\$=$nR, one realization)", fontsize=12)
 fig.tight_layout()
 d = joinpath(outdir, "pr4_vs_sim.pdf"); fig.savefig(d, bbox_inches="tight"); plt.close(fig)
 println("  wrote ", basename(d))
 
 med(v) = (w = filter(isfinite, v); isempty(w) ? NaN : median(w))
 println("\nMedian ratio to the simulation mean:")
-@printf("%-10s %-7s %-12s %-12s %-14s %-10s\n","case","z","PR4 (Rmax)","P4","PR4 :current","SMT")
+@printf("%-10s %-7s %-13s %-13s %-8s %-10s %-10s\n","case","z","PR4 interp","PR4 floored",
+        "gain","P4","SMT")
 for (ic,iz,_) in CASES
     ns, zr, _ = simfor(ic); js = izsim(zr, ZS[iz]); sm, _ = boxstat(ns, js)
     rr(v) = med([ (ok(v[i]) && ok(sm[i])) ? v[i]/sm[i] : NaN for i in eachindex(M) ])
-    @printf("%-10s %-7.1f %-12.3f %-12.3f %-14.3f %-10s\n", ictags[ic], ZS[iz],
-            rr(nPR_rmax[ic,iz,:]), rr(nP4[(ictags[ic],iz)]), rr(nPR_cur[ic,iz,:]),
+    a = rr(nPR_flr[ic,iz,:]); b = rr(nPR_rmax[ic,iz,:])
+    @printf("%-10s %-7.1f %-13.3f %-13.3f %-8.3f %-10.3f %-10s\n", ictags[ic], ZS[iz],
+            b, a, b/a, rr(nP4[(ictags[ic],iz)]),
             ic == 1 ? @sprintf("%.3f", rr(smt_g[js,:])) : "-")
 end
 
