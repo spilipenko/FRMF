@@ -1,0 +1,88 @@
+Estimated effect of interpolating R_pk between filter-grid points
+=================================================================
+Estimate only -- no new runs. Reads the existing PR4/P1 z=5 and z=0 Gaussian mass functions
+(N=512, L=100, n_R=30, seed 1) and the 8-box simulation mean.
+Script: scripts/estimate_radius_quantisation.jl
+
+The bound is exact, not a model
+--------------------------------------------------------------------------
+Method PR assigns Rmax = the largest GRID radius at which a cell cleared the barrier, so it
+FLOORS the true continuous R* to the filter grid; every halo is therefore systematically too
+small. The maximum interpolation could do is move every radius up one grid step.
+
+That bound needs no interpolation to evaluate, because the two grids are locked together:
+M ~ R^3 and both are log-uniform, so dlnM = 3*dlnR exactly. At n_R=30, dlnR = 0.12943 and the
+mass step is f^3 = 1.4744 -- precisely one mass bin. Rounding every radius up one step maps
+
+    n_new(M_i) = n_old(M_{i-1})
+
+a rigid one-bin shift of the measured mass function, with halo number conserved. The amplitude
+at fixed M is then just the local steepness: the ratio is f^(3a) where a = -dln n/dln M.
+
+Validity: the rescaling M -> M*f^3 per halo assumes patches do not overlap. The claimed volume
+fraction is 0.64% at z=5, so this is excellent there. It is 39% at z=0, where enlarged radii
+overlap more, masses grow by less than f^3 and some candidates fall below f_min -- so the z=0
+numbers are upper bounds the real implementation will not reach.
+
+Result (ratio to the 8-box simulation mean)
+--------------------------------------------------------------------------
+z=5, 9 bins with >=50 simulated halos, local slope a = 1.96:
+  method   as computed   half bin   full bin (max)
+  PR4      0.482         0.664      0.958
+  P1       1.202         1.736      2.578
+
+z=0, 21 bins, a = 0.82-0.88:
+  method   as computed   half bin   full bin (max)
+  PR4      0.912         1.088      1.295
+  P1       1.091         1.342      1.543
+
+"half bin" is the expected mean if R* falls uniformly in log inside its bin; it is the realistic
+estimate, "full bin" the hard ceiling.
+
+What this says
+--------------------------------------------------------------------------
+1. The effect is LARGE at z=5 -- up to a factor 2.1 in n(M), expected ~1.4. That is because the
+   z=5 mass function is steep (a = 1.96), so a 47% mass shift becomes a factor 1.47^1.96. At z=0
+   the slope is only ~0.85 and the same mass shift buys just 1.3x at most.
+
+2. It would close most of PR4's z=5 deficit. PR4 sits at 0.482 of the simulations; the ceiling
+   is 0.958 and the realistic half-bin value is 0.664. So radius quantisation plausibly accounts
+   for a third to all of that deficit, and is worth implementing on those grounds alone.
+
+3. But it is NOT a free improvement, because the same shift applies to every method. P1 is
+   already 20% HIGH at z=5 and the shift takes it to 1.74 (expected) or 2.58 (ceiling). So
+   interpolation improves PR4 and badly worsens P1. That makes it a discriminator rather than a
+   universal correction -- which is useful, since it means the current near-agreement of P1 at
+   z=5 is partly an accident of two errors cancelling.
+
+4. The shift is RIGID in log M: it changes normalisation, not shape. It therefore cannot repair
+   a shape mismatch, and the fact that it brings PR4 close to the simulation at z=5 implies
+   PR4's z=5 shape is already roughly right and only its mass scale is off.
+
+5. The bias is an n_R artifact and should die as the grid refines:
+     n_R    mass step   max MF factor (a=1.96)
+     15     2.2351      4.84
+     30     1.4744      2.14
+     60     1.2103      1.45
+     120    1.0992      1.20
+   This is very likely a significant contributor to the documented n_R non-convergence of the
+   peak-patch family -- the method's answer drifts with n_R partly because the flooring error
+   shrinks with n_R. If so, interpolation should also flatten the n_R dependence, which is a
+   sharper test of the fix than the mass function alone.
+
+Recommendation
+--------------------------------------------------------------------------
+Implement it. The predicted effect is far larger than the numerical noise, it is concentrated
+exactly where the method currently fails (high z, steep slope), and it comes with two falsifiable
+predictions: PR4 should land near 0.66 at z=5 rather than 0.96 (if R* is roughly uniform in log
+within a bin), and the n_R dependence should weaken markedly.
+
+Caveats
+--------------------------------------------------------------------------
+- The half-bin figure assumes R* is uniformly distributed in log within its bin. The true
+  distribution is unknown and is set by how fast delta_R crosses the barrier; the real
+  implementation will measure it.
+- Overlap feedback is ignored. Negligible at z=5 (0.64% volume), substantial at z=0 (39%).
+- Number conservation is assumed. With larger radii some candidates will newly fail f_min or be
+  absorbed by neighbours, which reduces counts; again negligible at z=5, not at z=0.
+- One realization, one box. The z=5 slope a=1.96 is measured over 9 bins.
