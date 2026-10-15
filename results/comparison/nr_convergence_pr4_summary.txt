@@ -1,0 +1,88 @@
+Does sub-grid interpolation of Rmax remove PR4's n_R dependence?
+================================================================
+N=512, L=100 h-1 Mpc, Gaussian ICs, seed 1, ONE realization, GPU, tabulated Planck z=99 P(k),
+ODETableBarrier(1.0), radius_mode=:rmax. z=5 and z=0. n_R = 15, 29, 57, 113.
+
+Data: results/comparison/nr_convergence_pr4.h5   Plot: nr_convergence_pr4.pdf
+Scripts: scripts/nr_convergence_pr4.jl, scripts/plot_nr_convergence_pr4.jl
+
+n_R values are NESTED: 14, 28, 56, 112 steps over the same fixed [R_min, R_max], so every
+coarser grid's radii are a subset of every finer one's and the mass-grid points coincide.
+Non-nested n_R would change the mass grid arbitrarily and make the comparison an artifact.
+
+Why this is the sharp test. Without interpolation, PR floors each peak's barrier crossing to the
+filter grid, biasing every patch small by up to one grid step. Since dlnM = 3*dlnR exactly, one
+step is one whole mass bin, and the bias shrinks as 1/n_R -- so the floored method MUST drift
+with n_R, and interpolation should remove that drift. Matching the mass function at a single
+n_R proves nothing by comparison; flattening the n_R dependence does.
+
+Binning-free metrics (ratio to the finest grid; spread = max/min over n_R)
+--------------------------------------------------------------------------
+claimed mass fraction of the box
+  z     mode      nR=15    nR=29    nR=57    nR=113   spread
+  5.0   interp    0.9954   0.9610   0.9692   1.0000   1.041
+  5.0   floored   0.7662   0.8645   0.9385   1.0000   1.305
+  0.0   interp    0.9951   0.9814   0.9926   1.0000   1.019
+  0.0   floored   0.8763   0.9324   0.9752   1.0000   1.141
+
+halo count
+  5.0   interp    1.0092   1.0034   0.9993   1.0000   1.010
+  5.0   floored   1.0215   1.0075   1.0021   1.0000   1.021
+  0.0   interp    1.0472   1.0156   1.0051   1.0000   1.047
+  0.0   floored   1.1798   1.0734   1.0252   1.0000   1.180
+
+Raw claimed mass fraction (the quantity above, unnormalised)
+  5.0   interp    0.0076   0.0073   0.0074   0.0076
+  5.0   floored   0.0056   0.0064   0.0069   0.0073
+  0.0   interp    0.4229   0.4171   0.4219   0.4250
+  0.0   floored   0.3641   0.3874   0.4052   0.4155
+
+Integrated abundance n(>M), spread across n_R (bins weighted by the fraction of their ln M
+width above the cut, so the cut landing inside a bin does not itself inject jitter)
+  z     cut      interp   floored
+  5.0   1e+11    1.125    1.803
+  5.0   3e+11    1.242    1.679
+  5.0   1e+12    1.512    1.609
+  0.0   1e+11    1.019    1.074
+  0.0   1e+12    1.043    1.042
+  0.0   1e+13    1.052    1.075
+  0.0   1e+14    1.069    1.494
+
+Verdict
+--------------------------------------------------------------------------
+Interpolation works, and it works in the specific way predicted.
+
+1. The floored method drifts MONOTONICALLY with n_R, by 30% at z=5 and 14% at z=0 in claimed
+   mass, and it is still climbing at n_R=113 -- it has not converged even at the finest grid
+   tested. That is the signature of a bias that scales as the grid spacing, exactly as the
+   dlnM = 3*dlnR argument requires.
+2. The interpolated method is FLAT: 4% at z=5, 2% at z=0, and non-monotonic, i.e. residual
+   scatter rather than a trend. The systematic flooring bias is gone.
+3. The floored values converge UPWARD toward the interpolated ones as n_R grows (z=5 claimed
+   mass 0.0056 -> 0.0073 against the interpolated 0.0073-0.0076; z=0 0.3641 -> 0.4155 against
+   0.4171-0.4250). So interpolation is not merely changing the answer, it is giving at coarse
+   n_R the answer the floored method only approaches at fine n_R. That is the strongest
+   evidence that it is correct rather than just different.
+4. Practical consequence: with interpolation, n_R=15 already reproduces the n_R=113 answer to
+   ~4%, so the filter scan can be ~8x cheaper for the same result. Without it, n_R=113 is still
+   not enough.
+
+What it does NOT do
+--------------------------------------------------------------------------
+Interpolation does not make PR4 fully converged in n_R. A residual spread remains -- 1.02-1.07
+on the binning-free metrics, and up to 1.5 on n(>M) at the sparsest z=5 cuts -- and at z=0,
+M>1e12 the two modes are equally stable (1.043 vs 1.042), so the gain is not universal across
+mass. The residual is non-monotonic, so it is scatter from where peaks fall relative to the
+remaining grid rather than a bias with a sign. This is consistent with the peak-patch family's
+known n_R non-convergence (PEAKPATCH_BM96_PLAN.md) being more than one effect: radius flooring
+was one contributor, now removed, but exclusion ordering and the candidate scan remain
+n_R-dependent.
+
+Caveats
+--------------------------------------------------------------------------
+- ONE realization. The n(>M) spreads at z=5 rest on few hundred halos above 3e11 and tens above
+  1e12; the binning-free metrics use the whole catalogue and are far more reliable.
+- At n_R=113 the mass bins are narrow enough that the per-bin mass function is visibly noisy
+  (see the left panels of the plot); this is why the comparison is made on integrated and
+  binning-free quantities rather than bin by bin.
+- Gaussian ICs only, PR4 only, N=512 only.
