@@ -1,6 +1,8 @@
 Stahl-type ICs: tabulated P(k), N=512, L=500 h-1 Mpc, f_NL_0 = -600
 ====================================================================
-Generated 2026-10-15 on sergey@192.168.1.14, in ~/work/FRMF-sims/ICs/.
+Generated 2026-10-15 on sergey@192.168.1.14. Now in ~/work/FRMF-gadget-hip/ICs/ (moved there
+2026-10-15 to sit in the same pipeline imba2 uses; checksums verified across the move). The
+.ini files reference their white noise by bare filename, so the two must stay side by side.
 Scripts: scripts/make_ics_stahl_tab.jl, scripts/verify_ics_stahl.jl,
          scripts/make_ginnungagap_ini.sh
 
