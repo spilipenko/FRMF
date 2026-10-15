@@ -142,6 +142,8 @@ FRMF/
 │   ├── benchmark_deformation_reduction.jl # Isolates six-FFT tensor vs eigenvalue+polynomial reduction cost,
 │   │                                     #   CPU vs GPU, for DeformationBarrier/ODETableBarrier (Sec below)
 │   ├── make_ics.jl                       # Ginnungagap white-noise ICs: Stahl et al. and Baldi et al. setups
+│   │                                     #   tabulated P(k) by default since 2026-10-15;
+│   │                                     #   FRMF_IC_PK=bbks reproduces the historical ICs
 │   ├── build_collapse_table.jl           # One-time T(u,s) table precompute (Sec 3.6/5.5 Method E2)
 │   ├── validate_bm96_ode.jl              # Sec 12.6 BM96 ODE solver validation report
 │   ├── compare_e_e2_p3_p4.jl             # Gaussian-IC sanity check: E vs E2 (compute_frmf) and
@@ -346,7 +348,8 @@ the IC code used is the one FRMF comparison runs must adopt; measure it rather t
 (see `exploration/verify_ic_density.jl`).
 
 **Why the existing Baldi/Stahl simulations cannot validate the tabulated path.** Their ICs
-were deconvolved with BBKS (`ng_whitenoise` in `scripts/make_ics.jl`, before tables existed)
+were deconvolved with BBKS (`ng_whitenoise` in `scripts/make_ics.jl`, before tables existed --
+that script now defaults to the table, with `FRMF_IC_PK=bbks` to reproduce the old behaviour)
 and Ginnungagap then re-applied the tabulated spectrum, so what they evolved is
 `delta_hat_NG(BBKS) * sqrt(P_tab/P_BBKS)` — a BBKS-imprinted bispectrum wearing a tabulated
 power spectrum, not a self-consistent PNG field. For the **Gaussian** runs this is harmless
@@ -354,7 +357,12 @@ power spectrum, not a self-consistent PNG field. For the **Gaussian** runs this 
 hybrids. Measured consequence at N=512/L=100/z=1.45 against those sims: switching FRMF to the
 tabulated spectrum halves the Gaussian MF *shape* error (7.1% → 2.7% scatter) but doubles the
 n_NG/n_G error (9.3% → 19.7%). `scripts/make_ics_baldi_tab.jl` regenerates the ICs with the
-table so the deconvolution and Ginnungagap's transfer agree and this artifact disappears.
+table so the deconvolution and Ginnungagap's transfer agree and this artifact disappears;
+`scripts/make_ics_stahl_tab.jl` does the same for the Stahl step model (N=512, L=500,
+f_NL_0 = -600, 4 unpaired seeds). Directly measured at N=64: switching `make_ics.jl` between
+BBKS and the table leaves the Gaussian white noise identical to 9.5e-7 (the spectrum cancels
+exactly) while changing the NG white noise by ~11% rms -- which is both the size of the
+artifact and a confirmation that only the NG runs were ever affected.
 
 ### Simulation Halo Catalogs (Rockstar `.list` format)
 
