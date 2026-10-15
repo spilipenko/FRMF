@@ -183,6 +183,15 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
     Rmax        = Array{Float32}(undef, N, N, N)
     DeltaAtRmax = Array{Float32}(undef, N, N, N)
     crit_prev   = Array{Float32}(undef, N, N, N)
+
+    # Host staging buffers for the two per-step GPU downloads. Allocating these fresh each R
+    # step (`Array(delta_R)`) costs 2*N^3 Float32 of garbage per step -- 8 GiB per step at
+    # N=1024, 240 GiB over a 30-step scan. On 2026-10-15 that outran the GC and triggered a
+    # global OOM that killed the run, the login session and the network with it. Allocated once
+    # here and reused; nothing extra on the CPU path, where the arrays are already host-side.
+    on_device    = to_device !== identity
+    delta_R_host = on_device ? Array{Float32}(undef, N, N, N) : nothing
+    thr_host     = on_device ? Array{Float32}(undef, N, N, N) : nothing
     prev = [i == 1 ? N : i - 1 for i in 1:N]
     next = [i == N ? 1 : i + 1 for i in 1:N]
     newly_buf = Int[]
@@ -217,19 +226,22 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             lnR_prev = first_step ? lnR : Float32(log(R_arr[i+1]))
             smooth_field_into!(delta_R, work_hat, dh_dev, k_dev, R, N, norm, irfft_plan)
             thr = compute_step!(barrier, dh_dev, k_dev, norm, i, sigma_arr, R)
-            delta_R_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
+            delta_R_cpu = delta_R isa Array{Float32,3} ? delta_R :
+                          copyto!(delta_R_host::Array{Float32,3}, delta_R)
 
             # Step 4c: barrier test over ALL cells, recording the largest passing radius.
             if thr === nothing
                 thr_z = compute_threshold!(barrier, i, sigma_arr, R, Dz)
-                thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
+                thr_cpu = thr_z isa Array{Float32,3} ? thr_z :
+                          copyto!(thr_host::Array{Float32,3}, thr_z)
                 _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
                               lnR, lnR_prev, first_step, interpolate)
             elseif thr isa Float32
                 _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr * Dz_inv, R32,
                               lnR, lnR_prev, first_step, interpolate)
             else
-                thr_cpu = thr isa Array{Float32,3} ? thr : Array(thr)
+                thr_cpu = thr isa Array{Float32,3} ? thr :
+                          copyto!(thr_host::Array{Float32,3}, thr)
                 thr_cpu .*= Dz_inv
                 _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
                               lnR, lnR_prev, first_step, interpolate)

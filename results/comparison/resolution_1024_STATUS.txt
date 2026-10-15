@@ -1,64 +1,49 @@
-N=1024 resolution test -- status: INCOMPLETE, host crashed 2026-10-15
-=====================================================================
-Target: Methods P1 and PR4 on Gaussian ICs, L=100, z=5 and z=0, at N=1024, compared against
-N=512, to extend the N=256-vs-512 resolution check (resolution_test_summary.txt).
+N=1024 resolution test -- COMPLETE. Incident record for the 2026-10-15 interruption.
+====================================================================================
+Results: resolution_1024_summary.txt. This file records what went wrong on the first attempt,
+because the failure mode is worth remembering.
 
-What happened
+What happened, corrected
 --------------------------------------------------------------------------
-The second GPU host (sergey@192.168.1.14, Ryzen AI MAX+ 395 / Radeon 8060S, 123 GB unified,
-GTT pool 124 GiB, same amdgpu.gttsize/ttm.pages_limit retune as imba2) was updated to the
-current FRMF and the run was launched on GPU. It completed both N=1024 P1 units:
+The first attempt died and the host (sergey@192.168.1.14) fell off the network for an hour. The
+initial read was that the machine had crashed. It had not: uptime showed 33 days, unbroken.
+The journal gives the real sequence:
 
-    N=1024  P1  z=4.999    72 s   halos=185415   massfrac=0.0481
-    N=1024  P1  z=0.000    58 s   halos=357181   massfrac=0.5988
-    (GTT at that point: 22.3 GiB)
+  00:00:57  global OOM. Killed julia, and also killed (sd-pam) in
+            /user.slice/user-1000.slice/session-10624.scope -- which logged out the desktop.
+  00:07:40  second global OOM killed the N=1024 PR4 julia at anon-rss 45.7 GB.
+  00:16:05  NetworkManager: device (wlp195s0) state change -> unmanaged
+            (reason 'unmanaged-nm-disabled'); wifi dropped, so the host became unreachable
+            while staying up.
 
-It then started the first N=1024 PR4 unit and the host dropped off the network entirely
-(ARP FAILED, absent from a full subnet sweep; the local network and imba2 were unaffected).
-It did not come back. The machine cannot be power-cycled remotely.
+So the job exhausted memory, the kernel's global OOM killer took the login session with it, and
+the network went down as collateral. Nothing was wrong with the hardware.
 
-Likely cause: PR4 at N=1024 needs roughly 58 GiB of device arrays plus ~27 GiB of host arrays
-that P4 does not have (Rmax, DeltaAtRmax, crit_prev, claimed), against 123 GB total, and the
-script additionally held the N=1024 field (4.3 GiB) for the whole run. GTT pages are pinned
-kernel memory, so exhausting them can take the host down rather than raising a clean Julia OOM.
-This is consistent with the timing but is NOT proven -- no console or journal was recoverable.
-
-What was lost, and why
+Root cause
 --------------------------------------------------------------------------
-Both N=1024 P1 mass functions. The script wrote its HDF5 only after every configuration had
-finished, so two completed units died with the host. Only the halo counts above survive, from
-the log that was read before the crash; the n(M) arrays are gone.
+compute_pr downloaded two N^3 Float32 arrays per filter step with `Array(delta_R)` and
+`Array(thr_z)` -- fresh allocations of 4 GiB each at N=1024, 8 GiB of garbage per step and
+~240 GiB over a 30-step scan. The GC could not keep up and resident memory ran away.
 
-Fix applied
+Fixes applied
 --------------------------------------------------------------------------
-scripts/resolution_1024.jl now runs ONE (N, cfg, method, z) unit per process:
-  julia --project=. scripts/resolution_1024.jl --unit 1024:hi:P1:1
-  julia --project=. scripts/resolution_1024.jl --status
-  julia --project=. scripts/resolution_1024.jl --collect
-  bash scripts/run_resolution_1024.sh        # driver: runs all missing units, resumable
-Each unit writes its own part file under results/comparison/res1024_parts/ immediately (via a
-temp file plus rename, so a crash mid-write cannot fake a finished unit) and exits, returning
-all memory to the OS. Re-running skips finished units, so a reboot costs at most the unit in
-flight. The field is regenerated per unit instead of held across units, which also lowers the
-peak. The driver orders units cheapest-first (P1 before PR4, N=512 before N=1024) so a crash in
-the memory-hungry units cannot cost results that were already obtainable, and it refuses to
-start if any gadget/rockstar process is running.
+1. compute_pr now allocates the two host staging buffers once and reuses them via `copyto!`
+   (src/PeakRadius.jl). Peak RSS at N=1024 fell from the 45.7 GB that OOMed to 30.4 GB, and
+   the unit completed in 221 s with 74.4 GiB GTT.
+2. scripts/resolution_1024.jl runs one (N, cfg, method, z) unit per process, writing its part
+   file immediately (temp file plus rename) and exiting, so memory returns to the OS between
+   units and a failure costs at most the unit in flight. --status/--unit/--collect modes.
+3. scripts/run_resolution_1024.sh runs each unit inside `systemd-run --user --scope
+   -p MemoryMax=95G`, so an overrun is killed inside its own cgroup instead of triggering a
+   global OOM that takes the session and the network down. It also orders units cheapest-first
+   and refuses to start if a real simulation is running.
+4. That preflight guard matches the EXECUTABLE name (ps comm), not the command line: the first
+   version matched two long-dead bash watcher loops on this host whose arguments merely mention
+   "gadget", and refused to start.
 
-To resume when the host is back
---------------------------------------------------------------------------
-  rsync -az --exclude='.git/' --exclude='.CondaPkg/' --exclude='results/simulations/' \
-        --exclude='results/ics*/' ./ sergey@<ip>:~/work/FRMF/
-  ssh sergey@<ip> 'cd ~/work/FRMF && setsid nohup bash scripts/run_resolution_1024.sh \
-        /tmp/res1024.log < /dev/null &'
-then copy back results/comparison/res1024_parts/ and run --collect locally.
+Still-open housekeeping on that host: two stale watcher loops (pids 1144425, 1144780) have been
+spinning since Oct 2 on ~/work/gadget-runs/runs/t49a-probe/run.log, which has not changed since.
+Harmless, but they are what tripped the first guard, and they can be killed.
 
-If the N=1024 PR4 units crash the host again, that confirms the memory diagnosis; the P1 units
-and all N=512 units will already be safely on disk, and the options then are to run PR4 at
-N=1024 with a smaller n_R, or to accept P1-only at that resolution.
-
-Note on the other host: imba2 was running a gadget simulation (baldi_tab_fnl_tanh_m1e4_s6,
-31 GiB GTT) and was deliberately not used -- a 58 GiB allocation there would likely have
-OOM-killed it, as happened once before.
-
-The remote's own pre-sync uncommitted files were backed up to
-~/work/FRMF/.rsync_backup_20261015/ on that host before the sync (14 files, 2.4 MB).
+The host's own pre-sync uncommitted FRMF files were backed up to
+~/work/FRMF/.rsync_backup_20261015/ before the sync (14 files, 2.4 MB).
