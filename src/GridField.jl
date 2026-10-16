@@ -677,8 +677,8 @@ end
 # GPU path for measure_skewness: two mapreduce passes, accumulate Float32 on GPU.
 function measure_skewness(delta_R::AbstractArray)
     n  = length(delta_R)
-    m2 = Float64(mapreduce(x -> x*x,   +, delta_R)) / n
-    m3 = Float64(mapreduce(x -> x*x*x, +, delta_R)) / n
+    m2 = Float64(mapreduce(x -> x*x,   +, delta_R; init=zero(eltype(delta_R)))) / n
+    m3 = Float64(mapreduce(x -> x*x*x, +, delta_R; init=zero(eltype(delta_R)))) / n
     return m3 / m2^2
 end
 
@@ -700,7 +700,8 @@ end
 
 # GPU path for measure_rms.
 function measure_rms(delta_R::AbstractArray)
-    return sqrt(Float64(mapreduce(x -> x*x, +, delta_R)) / length(delta_R))
+    return sqrt(Float64(mapreduce(x -> x*x, +, delta_R; init=zero(eltype(delta_R)))) /
+                length(delta_R))
 end
 
 """
@@ -721,7 +722,7 @@ end
 # GPU path for exceedance_fraction.
 function exceedance_fraction(delta_R::AbstractArray, threshold::Float64)
     thr = Float32(threshold)
-    return Float64(mapreduce(x -> x > thr, +, delta_R)) / length(delta_R)
+    return Float64(mapreduce(x -> x > thr ? 1 : 0, +, delta_R; init=0)) / length(delta_R)
 end
 
 """
