@@ -20,15 +20,20 @@ outdir = length(ARGS) >= 1 ? ARGS[1] : T
 mkpath(outdir)
 
 const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4"]
-const LABEL  = Dict("A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
+const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
+# PR4 at f_c = 0.95, the value fitted to the simulated amplitude in results/comparison/fc_scan.
+# Read straight from the fc_scan parts rather than duplicated into the total/ collection, so
+# there is one copy of those runs and it cannot drift.
+const FCDIR = joinpath(@__DIR__, "..", "results", "comparison", "fc_scan", "parts")
+const LABEL  = Dict("PR4f095"=>"PR4 (\$f_c\$=0.95)",
+                    "A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
                     "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)", "E2"=>"E2 (ODE table)",
                     "E2mod"=>"E2 (0.84)", "P1"=>"P1", "PR1"=>"PR1", "PR2"=>"PR2",
                     "PR3"=>"PR3", "PR4"=>"PR4")
 const COL = Dict("A"=>"#7f7f7f", "B"=>"#1f77b4", "D"=>"#2a7f3f", "DD"=>"#8c564b",
                  "E"=>"#e08214", "E2"=>"#c2381f", "E2mod"=>"#d98cb3",
                  "P1"=>"#7f7f7f", "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
-                 "PR3"=>"#e08214", "PR4"=>"#c2381f")
+                 "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e")
 
 # (set, ic, simulation file, pretty title)
 const CASES = [
@@ -52,6 +57,18 @@ function frmf_for(set)
                 for m in vcat(FRMF_M, CAT_M)
                     haskey(f[ic], "n_$m") && (d[(ic,m)] = read(f[ic]["n_$m"]))
                 end
+                # PR4 at the fitted factor, assembled from its per-redshift part files
+                nz = length(d[:z]); acc = nothing
+                for iz in 1:nz
+                    fp = joinpath(FCDIR, "$(set)_$(ic)_PR4_f950_z$(iz).h5")
+                    isfile(fp) || (acc = nothing; break)
+                    h5open(fp, "r") do g
+                        n = read(g["n"])
+                        acc === nothing && (acc = fill(NaN, size(n,1), nz))
+                        acc[:, iz] = n[:, 1]
+                    end
+                end
+                acc === nothing || (d[(ic,"PR4f095")] = acc)
             end
             d
         end

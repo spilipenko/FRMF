@@ -107,3 +107,53 @@ Caveats
 - Amplitude objective only. The non-Gaussian response (n_NG/n_G) was NOT fitted and may prefer a
   different f_c -- E2(0.84) previously matched the z=5 response to ~1% while delivering 0.39 of
   the Gaussian amplitude, so the two objectives are known to disagree for the shoreline.
+
+PR4(f_c=0.95) added to the total comparison plots (2026-10-17)
+--------------------------------------------------------------------------
+The fitted variant is now a curve in all five results/comparison/total figures, read straight
+from parts/ here rather than copied into the total/ collection so there is one copy of those
+runs. Median ratios to the simulation, on the plots' own looser bin selection (>=50 simulated
+halos, NO resolution-floor cut):
+
+  case                 PR4 (f_c=1)   PR4 (f_c=0.95)
+  Baldi gaussian z=5   0.671         0.905
+  Baldi gaussian z=0   0.953         0.986
+  Baldi +1e4    z=5    1.175         1.406
+  Baldi -1e4    z=5    0.745         1.469
+  Stahl gaussian z=3   0.756         1.585
+  Stahl gaussian z=0   0.704         0.771
+  Stahl -600     z=3   0.653         1.651
+  Stahl -600     z=0   0.709         0.774
+
+Two of these look much worse than the fit implies, and the reason is that they were barely in
+the fit at all. The resolution floor (M >= 3*M_min) removes EVERY Stahl z>=3 bin -- at L=500,
+M_min is already 9.28e12 and the z=3 mass function reaches only ~7x it -- and every Baldi m1e4
+z=5 bin. So PR4(0.95) at Stahl z=3 is an out-of-sample prediction, and it overshoots.
+
+The overshoot is NOT a low-mass resolution artifact; it spans the range. Stahl gaussian z=3,
+PR4(f_c=0.95)/simulation bin by bin:
+
+  M           sim halos   ratio   M/M_min   passed the fit cuts?
+  9.280e+12   3210        0.508   1.00      no (below the floor)
+  1.368e+13   1166        1.582   1.47      no (below the floor)
+  2.018e+13   391         1.588   2.17      no (below the floor)
+  2.975e+13   99          1.758   3.21      no (99 halos, one short of 100)
+  4.386e+13   12          2.125   4.73      no
+  6.467e+13   3           0.750   6.97      no
+
+Relaxing the floor to 1.5*M_min admits one Stahl z=3 bin, and it prefers f_c = 0.982 -- the same
+direction as the overshoot, but a single bin constrains nothing.
+
+Robustness of the global value to that cut:
+  M >= 3.0*M_min   PR4 0.948 (median 0.957, 157 bins, chi2/dof 43.9)   E2 0.600
+  M >= 1.5*M_min   PR4 0.944 (median 0.971, 175 bins, chi2/dof 67.4)   E2 0.600
+  M >= 1.0*M_min   PR4 0.898 (median 0.908, 211 bins, chi2/dof 505)    E2 0.600
+The first two agree to 0.03, so the headline is robust. Removing the floor entirely drags f_c
+down and inflates chi2/dof by an order of magnitude, which is the known N=512 resolution bias
+(9-11% high near M_min, from the N=1024 test) entering the fit -- those bins should stay out.
+E2 is pinned at the lowest computed node regardless of the cut.
+
+So the honest statement is: f_c = 0.95 +- 0.06 from the well-sampled data (z <= 3 for Baldi,
+z <= 1.5 for Stahl), and the highest-redshift Stahl data -- too sparse to fit -- prefers a
+slightly higher value and is overshot by ~1.6x at the global one. Settling that needs either a
+smaller Stahl box or many more Stahl realizations, not a different f_c.

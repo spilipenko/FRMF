@@ -35,6 +35,10 @@ outdir = length(ARGS) >= 1 ? ARGS[1] : joinpath(R, "fc_scan")
 mkpath(outdir)
 
 const FACTORS = [0.80, 0.90, 1.00, 1.10]
+# Resolution floor, in units of the grid's own M_min. 3.0 is where the N=1024 test found N=512
+# converged to 2-4%; it is tunable because at L=500 that cut removes every z>=3 bin (M_min there
+# is already 9.3e12 and the z=3 mass function barely reaches 3x it).
+const MCUT = parse(Float64, get(ENV, "FRMF_FIT_MCUT", "3.0"))
 # E2 also has a genuine f=0.84 run in the main comparison (the E2mod column). Folding it in
 # costs nothing and tightens the interpolation exactly where the minimum is expected.
 const EXTRA_E2 = 0.84
@@ -148,7 +152,7 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
                 ok(sm[i]) || continue
                 ct[i] >= 100 || continue
                 occ[i] >= nbox/2 || continue
-                M[i] >= 3*M[1] || continue
+                M[i] >= MCUT*M[1] || continue
                 nf = dat[1.00].n[i, iz]
                 (ok(nf) && nf*V*dlnM*S.nreal >= 50) || continue
                 all(f -> ok(dat[f].n[i, iz]), fl) || continue
