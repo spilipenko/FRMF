@@ -10,7 +10,7 @@ using ..EllipsoidalCollapse: _t_e2_fit_scalar
 export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_into!,
        exceedance_fraction, generate_ng_field, generate_fk_field,
        measure_skewness, measure_rms,
-       shore_update!, shore_update_barrier!, st_barrier,
+       shore_update!, shore_update_barrier!, st_barrier, st_barrier_z,
        apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
        compute_delta_ell_e2!,
        compute_psi_tensor!, compute_esptau_threshold!
@@ -733,6 +733,25 @@ B_ST(s) = Δ_c √a [1 + b (s / (a Δ_c²))^c], with a=0.707, b=0.485, c=0.615.
 """
 function st_barrier(s::Float64)
     Δc = 1.686
+    a, b, c = 0.707, 0.485, 0.615
+    return Δc * sqrt(a) * (1.0 + b * (s / (a * Δc^2))^c)
+end
+
+"""
+    st_barrier_z(s, Dz) -> Float64
+
+Sheth-Tormen moving barrier at variance s = σ_R² and growth factor Dz, evaluated at
+δ_c(z) = Δ_c/D(z):
+
+  B_ST(s, z) = √a δ_c(z) [1 + b (s / (a δ_c(z)²))^c]
+
+NOT the same as `st_barrier(s)/Dz`: δ_c appears inside the bracket, so rescaling the whole
+z=0 expression also rescales that term and leaves the barrier too high at z > 0 (1.7× at
+z=5). This form is what passes the growth-consistency test — n(M) at z with σ₈ must equal
+n(M) at z=0 with σ₈→σ₈D(z) — which `st_barrier(s)/Dz` fails.
+"""
+function st_barrier_z(s::Float64, Dz::Float64)
+    Δc = 1.686 / Dz
     a, b, c = 0.707, 0.485, 0.615
     return Δc * sqrt(a) * (1.0 + b * (s / (a * Δc^2))^c)
 end

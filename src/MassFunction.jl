@@ -247,8 +247,14 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                             # a uniform post-hoc divisor -- see AbstractBarrier's docstring.
                             Dz = growth_factor(z_arr[j], cosmo)
                             thr_z = compute_threshold!(resolved_barrier, i, sigma_arr, R_arr[i], Dz)
-                            thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
-                            cumul[j] += shore_update_barrier!(shores[j], dR_cpu, thr_cpu)
+                            if thr_z isa Real
+                                # spatially uniform but z-dependent (STBarrier): Dz is already
+                                # inside the value, so no further 1/D(z) scaling here
+                                cumul[j] += shore_update!(shores[j], dR_cpu, Float32(thr_z))
+                            else
+                                thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
+                                cumul[j] += shore_update_barrier!(shores[j], dR_cpu, thr_cpu)
+                            end
                         elseif thr isa Float32
                             Dz_inv = Float32(1.0 / growth_factor(z_arr[j], cosmo))
                             cumul[j] += shore_update!(shores[j], dR_cpu, thr * Dz_inv)

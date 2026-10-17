@@ -1793,3 +1793,45 @@ end
     @test mass(r1) >= mass(r1f) * (1 - 1e-12)
     @test mass(r1) <= mass(r1f) * exp(3*dlnR)
 end
+
+@testset "growth consistency for compute_frmf methods (A, B, D, D+D, E, E2)" begin
+    # Same invariant as the compute_pp/compute_pr testset above: n(M) at redshift z must equal
+    # n(M) at z=0 in a cosmology with sigma_8 -> sigma_8*D(z). The seed fixes the white noise,
+    # so the z=0 field is exactly D times the z field and every consistently-scaled barrier
+    # reproduces the identical mass function.
+    #
+    # This is what caught the 2026-10-17 bug in Methods D and D+D: a barrier evaluated at z=0
+    # and then divided by D(z) is correct only when it is CONSTANT. The ST barrier carries
+    # delta_c inside its bracket, and the diffusing barrier's per-cell scatter must not be
+    # rescaled at all, so both failed here (D by a factor 6.6 in the median, D+D by 3.9)
+    # while agreeing perfectly at z=0.
+    c  = planck2015(); z = 2.0; D = growth_factor(z, c)
+    c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
+    N, L, nR, seed = 48, 40.0, 12, 5
+
+    for (tag, kw) in (("A",        (shoreline=false,)),
+                      ("B",        (barrier=ConstantBarrier(),)),
+                      ("D",        (barrier=STBarrier(),)),
+                      ("D+D",      (barrier=DiffusingBarrier(),)),
+                      ("E",        (barrier=DeformationBarrier(1.0),)),
+                      ("E2",       (barrier=ODETableBarrier(1.0),)),
+                      ("E2mod",    (barrier=ODETableBarrier(0.84),)))
+        r1 = compute_frmf(N, L, z,   c;  n_R=nR, Nreal=1, seed=seed, kw...)
+        r2 = compute_frmf(N, L, 0.0, c2; n_R=nR, Nreal=1, seed=seed, kw...)
+        @test vec(r1.f) == vec(r2.f)      # exceedance/shoreline fractions, bit-for-bit
+        @test vec(r1.n) == vec(r2.n)
+    end
+
+    # The ST barrier must be evaluated at delta_c(z), not rescaled from z=0. These differ by
+    # ~1.3-1.7x at z=3-5 and coincide at z=0, which is why the bug hid for so long.
+    s = 1.2
+    @test st_barrier_z(s, 1.0) ≈ st_barrier(s) rtol=1e-12
+    @test st_barrier_z(s, 0.21) > st_barrier(s)              # higher threshold at high z
+    @test st_barrier_z(s, 0.21) < st_barrier(s) / 0.21       # but not as high as naive scaling
+
+    # Sensitivity: a wrong growth scaling must break the match, so the test cannot pass vacuously.
+    cbad = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D^2, c.Delta_c)
+    rg = compute_frmf(N, L, z,   c;    n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
+    rb = compute_frmf(N, L, 0.0, cbad; n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
+    @test vec(rg.n) != vec(rb.n)
+end

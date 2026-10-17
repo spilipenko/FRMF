@@ -1,7 +1,8 @@
 module Barrier
 
 using Random: MersenneTwister, randn!
-using ..GridField: compute_delta_ell!, compute_delta_ell_e2!, st_barrier, make_k_grids,
+using ..GridField: compute_delta_ell!, compute_delta_ell_e2!, st_barrier, st_barrier_z,
+                   make_k_grids,
                      compute_psi_tensor!, compute_esptau_threshold!, _make_irfft_plan
 
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
@@ -98,8 +99,17 @@ struct STBarrier <: AbstractBarrier end
 
 barrier_name(::STBarrier) = "ST"
 
-compute_step!(::STBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R) =
-    Float32(st_barrier(sigma_arr[i]^2))
+# Returns `nothing`, i.e. "call compute_threshold! once per (R, z)". The barrier CANNOT be
+# evaluated without the redshift: delta_c appears inside the bracket of
+#     B_ST(s) = sqrt(a) dc [1 + b (s/(a dc^2))^c]
+# so the correct barrier at z uses dc -> dc(z) = Delta_c/D(z) throughout. Returning the z=0
+# value and letting the caller divide by D(z) rescales the bracket too, which leaves the
+# barrier up to 1.7x too high at z=5 and exactly right at z=0 -- the behaviour measured in
+# results/comparison/total/README.txt before this was fixed (2026-10-17).
+compute_step!(::STBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R) = nothing
+
+compute_threshold!(::STBarrier, i, sigma_arr, R, Dz::Float64) =
+    Float32(st_barrier_z(sigma_arr[i]^2, Dz))
 
 # ─── DiffusingBarrier ────────────────────────────────────────────────────────
 
@@ -116,13 +126,14 @@ exponent. Useful for testing the Gaussian HMF; not recommended for n_NG/n_G.
 """
 mutable struct DiffusingBarrier <: AbstractBarrier
     D_B::Float64
-    arr::Array{Float32,3}
+    arr::Array{Float32,3}      # the random walk ALONE, with no delta_c offset
+    out::Array{Float32,3}      # delta_c(z) + walk, filled per (R, z) by compute_threshold!
     noise::Array{Float32,3}
     rng::MersenneTwister
 
     DiffusingBarrier(D_B::Float64=0.41) =
         new(D_B, Array{Float32}(undef,0,0,0), Array{Float32}(undef,0,0,0),
-            MersenneTwister(0))
+            Array{Float32}(undef,0,0,0), MersenneTwister(0))
 end
 
 barrier_name(b::DiffusingBarrier) = "diffusing(D_B=$(b.D_B))"
@@ -131,12 +142,13 @@ function setup!(b::DiffusingBarrier, N::Int, L::Float64, sigma_arr::Vector{Float
     # to_device accepted for interface uniformity (compute_pp calls setup! the same way
     # for every barrier) but ignored: the per-cell random walk is cheap (no FFT/eigenvalue
     # solve) and stays CPU-only.
-    b.arr   = fill(Float32(1.686), N, N, N)
+    b.arr   = zeros(Float32, N, N, N)
+    b.out   = Array{Float32}(undef, N, N, N)
     b.noise = Array{Float32}(undef, N, N, N)
 end
 
 function reset!(b::DiffusingBarrier, r::Int, seed::Int)
-    fill!(b.arr, Float32(1.686))
+    fill!(b.arr, 0.0f0)
     b.rng = MersenneTwister(seed + r - 1 + 100_000)
 end
 
@@ -150,7 +162,19 @@ function compute_step!(b::DiffusingBarrier, field_cpu, k_cpu, norm, i, sigma_arr
             b.arr[k] += coeff * b.noise[k]
         end
     end
-    return b.arr
+    return nothing      # needs the redshift; see compute_threshold! below
+end
+
+# B(x,z) = delta_c(z) + walk(x). Only the MEAN carries 1/D(z): the walk is an increment in
+# variance space, which is measured in the same z=0 units as sigma_R, so dividing it by D(z)
+# as well would inflate the per-cell scatter by 1/D (a factor 4.8 at z=5) and manufacture
+# spurious early upcrossings in its low tail.
+function compute_threshold!(b::DiffusingBarrier, i, sigma_arr, R, Dz::Float64)
+    dcz = Float32(1.686 / Dz)
+    @inbounds for k in eachindex(b.out)
+        b.out[k] = dcz + b.arr[k]
+    end
+    return b.out
 end
 
 # ─── DeformationBarrier ──────────────────────────────────────────────────────

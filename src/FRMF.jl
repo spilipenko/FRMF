@@ -37,7 +37,7 @@ export ps_hmf, ps_exceedance, ps_hmf_box, ps_exceedance_box, smt_hmf
 export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_into!,
        exceedance_fraction, generate_ng_field, generate_fk_field,
        measure_skewness, measure_rms,
-       shore_update!, shore_update_barrier!, st_barrier,
+       shore_update!, shore_update_barrier!, st_barrier, st_barrier_z,
        apply_tophat_window!, symmetric3x3_eigenvalues, compute_delta_ell!,
        compute_delta_ell_e2!,
        compute_psi_tensor!, compute_esptau_threshold!

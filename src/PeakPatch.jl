@@ -366,8 +366,13 @@ function compute_pp(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
                 # Nonlinear per-cell threshold (Deformation/ODETable/ESPTau): Dz must be
                 # folded into the reduction itself -- see AbstractBarrier's docstring.
                 thr_z = compute_threshold!(barrier, i, sigma_arr, R, Dz)
-                thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
-                _collect_candidates_barrier(delta_R_cpu, claimed, thr_cpu, N, prev, next)
+                if thr_z isa Real
+                    # uniform but z-dependent (STBarrier): Dz already folded in
+                    _collect_candidates(delta_R_cpu, claimed, Float32(thr_z), N, prev, next)
+                else
+                    thr_cpu = thr_z isa Array{Float32,3} ? thr_z : Array(thr_z)
+                    _collect_candidates_barrier(delta_R_cpu, claimed, thr_cpu, N, prev, next)
+                end
             elseif thr isa Float32
                 _collect_candidates(delta_R_cpu, claimed, thr * Dz_inv, N, prev, next)
             else

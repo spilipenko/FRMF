@@ -232,10 +232,16 @@ function compute_pr(N::Int, L::Float64, z::Float64, cosmo::CosmologyParams;
             # Step 4c: barrier test over ALL cells, recording the largest passing radius.
             if thr === nothing
                 thr_z = compute_threshold!(barrier, i, sigma_arr, R, Dz)
-                thr_cpu = thr_z isa Array{Float32,3} ? thr_z :
-                          copyto!(thr_host::Array{Float32,3}, thr_z)
-                _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
-                              lnR, lnR_prev, first_step, interpolate)
+                if thr_z isa Real
+                    # uniform but z-dependent (STBarrier): Dz already folded in
+                    _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, Float32(thr_z),
+                                  R32, lnR, lnR_prev, first_step, interpolate)
+                else
+                    thr_cpu = thr_z isa Array{Float32,3} ? thr_z :
+                              copyto!(thr_host::Array{Float32,3}, thr_z)
+                    _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr_cpu, R32,
+                                  lnR, lnR_prev, first_step, interpolate)
+                end
             elseif thr isa Float32
                 _update_rmax!(Rmax, DeltaAtRmax, crit_prev, delta_R_cpu, thr * Dz_inv, R32,
                               lnR, lnR_prev, first_step, interpolate)
