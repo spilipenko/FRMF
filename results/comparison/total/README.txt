@@ -32,28 +32,29 @@ nothing that massive then (see ../stahl_sim_mf_summary.txt).
 
 Median ratio to the simulation (bins with >=50 simulated halos)
 --------------------------------------------------------------------------
-D and D+D below are POST-FIX (2026-10-17); see the next section.
+D and D+D below are POST-FIX, and E2(0.84) uses the corrected pure-height factor
+(both 2026-10-17); see the two sections below.
 
 Baldi, Gaussian
   z      A      B      D      D+D     E      E2     E2.84  P1     PR1    PR2    PR3    PR4
-  5.00   0.682  0.346  0.418  3.323   0.117  0.097  0.417  1.250  1.747  0.579  0.789  0.671
-  0.00   1.444  0.974  0.556  1.161   0.475  0.471  0.504  1.074  1.326  1.053  0.943  0.953
+  5.00   0.682  0.346  0.418  3.323  0.117  0.097  0.516  1.250  1.747  0.579  0.789  0.671
+  0.00   1.444  0.974  0.556  1.161  0.475  0.471  0.586  1.074  1.326  1.053  0.943  0.953
 
 Baldi, f_NL tanh +1e4
-  5.00   0.927  0.484  0.561  1.062   0.219  0.199  0.414  1.423  1.914  1.073  1.251  1.175
-  0.00   1.208  0.936  0.601  1.116   0.503  0.502  0.524  1.018  1.202  1.047  0.953  0.964
+  5.00   0.927  0.484  0.561  1.062  0.219  0.199  0.480  1.423  1.914  1.073  1.251  1.175
+  0.00   1.208  0.936  0.601  1.116  0.503  0.502  0.596  1.018  1.202  1.047  0.953  0.964
 
 Baldi, f_NL tanh -1e4
-  5.00   0.660  0.336  0.390  51.09   0.091  0.071  0.607  1.983  3.012  0.532  0.887  0.745
-  0.00   1.797  1.077  0.521  1.283   0.464  0.457  0.506  1.273  1.590  1.110  0.957  0.952
+  5.00   0.660  0.336  0.390  51.09  0.091  0.071  0.781  1.983  3.012  0.532  0.887  0.745
+  0.00   1.797  1.077  0.521  1.283  0.464  0.457  0.602  1.273  1.590  1.110  0.957  0.952
 
 Stahl, Gaussian
-  3.00   0.419  0.210  0.488  6.036   0.064  0.050  0.494  1.404  2.592  0.538  0.951  0.756
-  0.00   0.911  0.489  0.323  0.949   0.208  0.194  0.300  0.966  1.149  0.740  0.721  0.704
+  3.00   0.419  0.210  0.488  6.036  0.064  0.050  0.625  1.404  2.592  0.538  0.951  0.756
+  0.00   0.911  0.489  0.323  0.949  0.208  0.194  0.355  0.966  1.149  0.740  0.721  0.704
 
 Stahl, f_NL,0 = -600
-  3.00   0.346  0.173  0.514  9.111   0.042  0.030  0.596  1.419  2.790  0.403  0.887  0.653
-  0.00   0.907  0.483  0.312  0.971   0.197  0.183  0.297  0.992  1.182  0.745  0.732  0.709
+  3.00   0.346  0.173  0.514  9.111  0.042  0.030  0.770  1.419  2.790  0.403  0.887  0.653
+  0.00   0.907  0.483  0.312  0.971  0.197  0.183  0.354  0.992  1.182  0.745  0.732  0.709
 
 Methods D and D+D: a redshift-scaling bug, found and fixed
 --------------------------------------------------------------------------
@@ -131,3 +132,38 @@ Caveats
   systematic part of that.
 - No attempt was made to tune any barrier to these simulations; every method runs at its
   default except E2(0.84), which is included precisely as the tuned variant.
+
+The barrier `factor` is now a pure height multiplier (2026-10-17)
+--------------------------------------------------------------------------
+`ODETableBarrier(f)` applied f by substituting Delta_c -> f*Delta_c everywhere in the per-cell
+reduction -- including the normalisation of the shape coordinates u and s. Since the table is
+queried at T(u/f, s/f) and T grows with u,s, that partly cancelled the prefactor:
+
+    B(f) = (f*Delta_c/D) * T(u/f, s/f)     net effect of f=0.84: 0.862 at z=5, 0.940 at z=0
+
+So f was neither a barrier-height factor nor redshift-independent in meaning -- u,s carry D(z),
+so the cancellation itself varied with z. It now reads
+
+    B(f) = f * (Delta_c/D) * T(u, s)       net effect of f=0.84: exactly 0.84, at every z
+
+which is what the Sheth-Mo-Tormen calibration it represents actually is: an amplitude rescale of
+the whole barrier by sqrt(a) = sqrt(0.707) = 0.8408 -- the origin of "0.84". It also makes
+ODETableBarrier(f) and DeformationBarrier(f) mean the same thing; the Sandvik barrier was always
+a clean amplitude factor, since its shape terms are raw eigenvalue combinations rather than
+Delta_c-normalised.
+
+factor=1.0 is bit-for-bit unaffected, so every other column in this file stands. Only the
+E2(0.84) column changed and it was re-run:
+
+  case                 E2(0.84) before   after
+  Baldi gaussian z=5   0.417             0.516
+  Baldi +1e4    z=5    0.414             0.480
+  Baldi -1e4    z=5    0.607             0.781
+  Stahl gaussian z=3   0.494             0.625
+  Stahl -600     z=3   0.596             0.770
+  Baldi gaussian z=0   0.504             0.586
+  Stahl gaussian z=0   0.300             0.355
+
+The barrier is now genuinely 16% lower rather than 6-14%, so E2(0.84) sits higher everywhere.
+This is the definition any fit for the best-fitting f_c must use, otherwise the fitted value
+absorbs the shape-rescaling artifact and is not comparable with SMT's 0.84.

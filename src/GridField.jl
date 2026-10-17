@@ -245,23 +245,37 @@ function compute_delta_ell_e2!(delta_ell::Array{Float32,3},
                                  psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
                                  psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
                                  factor::Float64=1.0, Dz::Float64=1.0)
-    Δc = 1.686 * factor
+    Δc = 1.686                      # the physical threshold; `factor` scales the height only
     @inbounds Threads.@threads :static for i in eachindex(delta_ell)
         delta_ell[i] = Float32(_delta_ell_e2_scalar(
             Float64(psi_xx[i]), Float64(psi_yy[i]), Float64(psi_zz[i]),
-            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc, Dz
+            Float64(psi_xy[i]), Float64(psi_xz[i]), Float64(psi_yz[i]), Δc, Dz, factor
         ))
     end
 end
 
 # Scalar T_fit-based reduction shared by compute_delta_ell_e2!'s CPU (Float64-accumulated)
 # and GPU (Float32-throughout) methods -- mirrors _delta_ell_scalar's structure exactly.
+# `factor` is a pure barrier-HEIGHT multiplier:  B = factor * (Delta_c/D) * T(u,s), with u and s
+# always normalised by the physical Delta_c = 1.686.
+#
+# It used to be applied by substituting Delta_c -> factor*Delta_c everywhere, which also rescaled
+# u and s and so queried the table at a DIFFERENT SHAPE than the cell actually has. Since T grows
+# with u,s that partly cancelled the prefactor, leaving factor=0.84 worth only 0.862 at z=5 and
+# 0.940 at z=0 -- a redshift-dependent net effect, because u,s carry D(z). That conflates a
+# calibration choice with the ellipsoid's geometry and makes `factor` uninterpretable.
+#
+# The Sheth-Mo-Tormen calibration this factor represents is an amplitude rescale of the whole
+# barrier (their sqrt(a) with a=0.707, i.e. 0.8408 -- the origin of "0.84"), so the amplitude is
+# where it belongs. This also makes ODETableBarrier(f) and DeformationBarrier(f) mean the same
+# thing, the latter having always been a clean amplitude factor (its shape terms are raw
+# eigenvalue combinations, not Delta_c-normalised). factor=1.0 is unaffected either way.
 @inline function _delta_ell_e2_scalar(a11::T, a22::T, a33::T, a12::T, a13::T, a23::T,
-                                       Δc::T, Dz::T) where {T<:AbstractFloat}
+                                       Δc::T, Dz::T, factor::T) where {T<:AbstractFloat}
     λ1, λ2, λ3 = symmetric3x3_eigenvalues(a11, a22, a33, a12, a13, a23)
     u = Dz * (λ2 - λ1) / Δc
     s = Dz * (2λ3 - λ2 - λ1) / Δc
-    return (Δc/Dz) * _t_e2_fit_scalar(u, s)
+    return factor * (Δc/Dz) * _t_e2_fit_scalar(u, s)
 end
 
 function compute_delta_ell_e2!(delta_ell::AbstractArray,
@@ -269,9 +283,11 @@ function compute_delta_ell_e2!(delta_ell::AbstractArray,
                                  psi_zz::AbstractArray, psi_xy::AbstractArray,
                                  psi_xz::AbstractArray, psi_yz::AbstractArray;
                                  factor::Float64=1.0, Dz::Float64=1.0)
-    Δc = Float32(1.686 * factor)
+    Δc = Float32(1.686)
     Dz32 = Float32(Dz)
-    @. delta_ell = _delta_ell_e2_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz, Δc, Dz32)
+    f32 = Float32(factor)
+    @. delta_ell = _delta_ell_e2_scalar(psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz,
+                                        Δc, Dz32, f32)
 end
 
 """

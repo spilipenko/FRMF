@@ -1835,3 +1835,34 @@ end
     rb = compute_frmf(N, L, 0.0, cbad; n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
     @test vec(rg.n) != vec(rb.n)
 end
+
+@testset "ODE-table barrier: factor is a pure height multiplier" begin
+    # B = factor * (Delta_c/D) * T(u,s), with u,s always normalised by the physical
+    # Delta_c = 1.686. Before 2026-10-17 the factor was applied by substituting
+    # Delta_c -> factor*Delta_c everywhere, which also rescaled u,s and so queried the table at
+    # a different shape; T grows with u,s, so that partly cancelled the prefactor and left
+    # factor=0.84 worth only 0.862 at z=5 and 0.940 at z=0 -- redshift-dependent, because u,s
+    # carry D(z). The Sheth-Mo-Tormen calibration it represents (sqrt(a)=sqrt(0.707)=0.8408,
+    # the origin of "0.84") is an amplitude rescale, so the amplitude is where it belongs.
+    N = 8
+    rng = MersenneTwister(11)
+    px, py, pz = (randn(rng, Float32, N,N,N) .* 0.3f0 for _ in 1:3)
+    pxy, pxz, pyz = (randn(rng, Float32, N,N,N) .* 0.3f0 for _ in 1:3)
+    ref = Array{Float32}(undef, N,N,N); got = Array{Float32}(undef, N,N,N)
+    for Dz in (1.0, 0.5, 0.21), f in (0.84, 0.9, 1.1)
+        compute_delta_ell_e2!(ref, px,py,pz,pxy,pxz,pyz; factor=1.0, Dz=Dz)
+        compute_delta_ell_e2!(got, px,py,pz,pxy,pxz,pyz; factor=f,   Dz=Dz)
+        # exactly f times the unscaled barrier, in EVERY cell and at EVERY redshift
+        @test all(isapprox.(got ./ ref, Float32(f); rtol=1e-5))
+    end
+    # factor=1.0 must be the identity, bit-for-bit
+    compute_delta_ell_e2!(ref, px,py,pz,pxy,pxz,pyz; factor=1.0, Dz=0.3)
+    compute_delta_ell_e2!(got, px,py,pz,pxy,pxz,pyz; factor=1.0, Dz=0.3)
+    @test got == ref
+
+    # The Sandvik barrier has always been a clean amplitude factor (its shape terms are raw
+    # eigenvalue combinations, not Delta_c-normalised); the two now agree in meaning.
+    compute_delta_ell!(ref, px,py,pz,pxy,pxz,pyz; factor=1.0,  Dz=0.21)
+    compute_delta_ell!(got, px,py,pz,pxy,pxz,pyz; factor=0.84, Dz=0.21)
+    @test all(isapprox.(got ./ ref, 0.84f0; rtol=1e-5))
+end
