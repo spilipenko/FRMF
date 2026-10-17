@@ -1,6 +1,10 @@
 # scripts/make_ics_baldi_tab.jl
-# Ginnungagap white-noise ICs for the Baldi re-run: tabulated P(k), N=768, L=100 h-1 Mpc,
-# 4 UNPAIRED realizations of each of 3 variants (12 files).
+# Ginnungagap white-noise ICs for the Baldi re-run: tabulated P(k), N=512, L=100 h-1 Mpc,
+# 8 UNPAIRED realizations of each of 3 variants (24 files, ~536 MB each, ~13 GB total).
+#
+# N=512 rather than 768: the 768 simulations did not fit in memory on the run machines, so
+# the grid went back to 512 and the realization count doubled (4 -> 8) to buy back precision
+# through averaging instead of resolution.
 #
 # Why a new script rather than editing make_ics.jl: that file is the record of how the
 # EXISTING simulations were made (BBKS, N=512, paired) and is referenced from CLAUDE.md.
@@ -18,8 +22,10 @@
 #
 # Usage (from repo root):
 #   JULIA_NUM_THREADS=8 julia --project=. scripts/make_ics_baldi_tab.jl [output_dir]
+# Override the configuration without editing the file:
+#   FRMF_IC_N=768 FRMF_IC_NSEED=4 julia --project=. scripts/make_ics_baldi_tab.jl
 #
-# Ginnungagap .ini per file: [Grid] dim1D = 768, [Cosmology] boxsizeInMpch = 100,
+# Ginnungagap .ini per file: [Grid] dim1D = <N>, [Cosmology] boxsizeInMpch = 100,
 # [WhiteNoiseReader] prefix = <file>. See the normalization note printed at run time.
 
 using Printf
@@ -30,9 +36,10 @@ using .FRMF
 outdir = length(ARGS) >= 1 ? ARGS[1] : "results/ics_baldi_tab"
 mkpath(outdir)
 
-const N_GRID   = 768
-const L_BOX    = 100.0
-const SEEDS    = [1, 2, 3, 4]          # 4 unpaired realizations (anti=false throughout)
+const N_GRID   = parse(Int, get(ENV, "FRMF_IC_N", "512"))
+const L_BOX    = parse(Float64, get(ENV, "FRMF_IC_L", "100.0"))
+# Unpaired realizations (anti=false throughout); seeds are 1..NSEED.
+const SEEDS    = collect(1:parse(Int, get(ENV, "FRMF_IC_NSEED", "8")))
 const PK_FILE  = joinpath(@__DIR__, "..", "results", "Planck_z99.dat")
 
 cosmo0 = planck2015()
@@ -59,9 +66,10 @@ sigma8_table_implied = let
     sigma_R(8.0, 1.0, cosmo) * g
 end
 
-println("="^74)
-println("Baldi re-run ICs: tabulated P(k), N=$N_GRID, L=$L_BOX h-1 Mpc, $(length(SEEDS)) unpaired realizations")
-println("="^74)
+println("="^78)
+println("Baldi re-run ICs: tabulated P(k), N=$N_GRID, L=$L_BOX h-1 Mpc, " *
+        "$(length(SEEDS)) unpaired realizations x 3 variants = $(3*length(SEEDS)) files")
+println("="^78)
 @printf("  P(k) table : %s (%d rows, n_s_prim=%.4f, n_high=%.3f)\n",
         basename(PK_FILE), length(table.lnk), table.n_s_prim, table.n_high)
 @printf("  k in h/Mpc, P in (h-1 Mpc)^3  (verified: BAO spacing, turnover, absolute sigma_8)\n")
