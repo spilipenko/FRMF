@@ -19,6 +19,8 @@
 using HDF5, Printf, Statistics
 using PythonPlot
 const plt = PythonPlot.pyplot
+include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
+using .FRMF
 
 const T = joinpath(@__DIR__, "..", "results", "comparison", "total")
 const FCDIR = joinpath(@__DIR__, "..", "results", "comparison", "fc_scan", "parts")
@@ -45,6 +47,36 @@ const CASES = [
   ("stahl","m600","sim_stahl_tab_fnl_step_m600.h5","sim_stahl_tab_gaussian.h5",
    "Stahl, \$f_{\\rm NL,0}=-600\$"),
 ]
+
+# Analytic predictions for the response. These models are scale-dependent, so the RUNNING
+# variants (which integrate the bispectrum against the actual F(k)) are the right ones --
+# ratio_lv/mvj/grossi assume a constant f_NL and would describe a different model.
+const COSMO = with_pk_table(planck2015(),
+                  load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
+const A_NORM = normalize_amplitude(COSMO)
+Fk_for(ic) = ic == "p1e4" ? make_fnl_tanh(1e4, 10.0, COSMO; k0_Mpc=0.05, n_ng=2) :
+             ic == "m1e4" ? make_fnl_tanh(-1e4, -10.0, COSMO; k0_Mpc=0.05, n_ng=2) :
+                            make_fnl_step(-600.0)
+const ANA = [("LV",      ratio_lv_running,     "#444444", "--"),
+             ("MVJ",     ratio_mvj_running,    "#444444", ":"),
+             ("Grossi",  ratio_grossi_running, "#444444", "-.")]
+
+# These are perturbative in S_3*sigma and simply break down for |f_NL| = 1e4 at high z: the
+# Edgeworth series (LV) is quoted as valid only for |S_3|sigma <~ 0.1, and beyond that the
+# formulas return negative or absurd ratios (-40.8, 707, -174 at Baldi z=5). Evaluate through
+# a guard so an out-of-range value is dropped rather than plotted or averaged, and report the
+# expansion parameter separately so the absence is explained rather than silent.
+function ana_eval(fn, M, z, Fk)
+    v = try fn(M, z, Fk, A_NORM, COSMO) catch; NaN end
+    # reject non-positive AND absurd magnitudes: outside its range the expansion returns things
+    # like -40.8 and 707.7, and a single such value otherwise rescales the whole axis
+    (isfinite(v) && 1e-4 < v < 1e4) ? v : NaN
+end
+function s3sigma(M, z, Fk)
+    R = R_from_mass(M, COSMO); sg = sigma_R(R, A_NORM, COSMO)
+    S3 = try reduced_skewness_s3_running(R, Fk, A_NORM, COSMO) catch; NaN end
+    abs(S3) * sg / growth_factor(z, COSMO)
+end
 
 ok(x) = isfinite(x) && x > 0
 mask(v) = [ok(x) ? x : NaN for x in v]
@@ -114,7 +146,20 @@ for (set, ic, fng, fg, title) in CASES
                   F[(ic,m)][i,iz_f]/F[("gaussian",m)][i,iz_f] : NaN for i in eachindex(M) ]
             ax.plot(M, mask(r), color=COL[m], lw=1.8, marker="o", ms=3, label=LABEL[m])
         end
+        Fk = Fk_for(ic)
+        ana = Dict{String,Vector{Float64}}()
+        for (nm, fn, c, ls) in ANA
+            v = [ ana_eval(fn, M[i], zf[iz_f], Fk) for i in eachindex(M) ]
+            ana[nm] = v
+            ax.plot(M, mask(v), color=c, lw=1.3, ls=ls, label=nm)
+        end
         ax.set_xscale("log"); ax.set_yscale("log")
+        # scale to the simulation and the methods; the analytic curves may run far outside
+        # their validity range and must not set the axis
+        dat = vcat(filter(ok, sr),
+                   [x for m in ms if haskey(F,(ic,m)) && haskey(F,("gaussian",m))
+                      for x in filter(ok, F[(ic,m)][:,iz_f] ./ F[("gaussian",m)][:,iz_f])])
+        isempty(dat) || ax.set_ylim(minimum(dat)/3, maximum(dat)*3)
         xs = [M[i] for i in eachindex(M) if ok(sr[i]) && tot[i] >= 50]
         isempty(xs) || ax.set_xlim(minimum(xs)/2, maximum(xs)*2)
         ax.set_title(@sprintf("\$z=%.2f\$,  %s", zf[iz_f],
@@ -131,6 +176,11 @@ for (set, ic, fng, fg, title) in CASES
             rr = [ (ok(F[(ic,m)][i,iz_f]) && ok(F[("gaussian",m)][i,iz_f]) && ok(sr[i])) ?
                    (F[(ic,m)][i,iz_f]/F[("gaussian",m)][i,iz_f])/sr[i] : NaN for i in eachindex(M) ]
             ax2.plot(M, rr, color=COL[m], lw=1.8, marker="o", ms=3, label=LABEL[m])
+        end
+        for (nm, fn, c, ls) in ANA
+            v = ana[nm]
+            ax2.plot(M, [ (ok(v[i]) && ok(sr[i])) ? v[i]/sr[i] : NaN for i in eachindex(M) ],
+                     color=c, lw=1.3, ls=ls, label=nm)
         end
         ax2.set_xscale("log"); ax2.set_yscale("log"); ax2.set_ylim(0.1, 10.0)
         isempty(xs) || ax2.set_xlim(minimum(xs)/2, maximum(xs)*2)
@@ -157,7 +207,8 @@ for (set, ic, fng, fg, title) in CASES
     common = intersect(SN.seeds, SG.seeds)
     ing = [findfirst(==(s), SN.seeds) for s in common]; ig = [findfirst(==(s), SG.seeds) for s in common]
     @printf("\n%s\n  %-8s", title, "z")
-    for m in vcat(FRMF_M, CAT_M); @printf(" %-8s", m); end; println()
+    for m in vcat(FRMF_M, CAT_M); @printf(" %-8s", m); end
+    for (nm,_,_,_) in ANA; @printf(" %-8s", nm); end; println()
     for iz in (1, length(zf))
         jn = argmin(abs.(SN.z .- zf[iz])); jg = argmin(abs.(SG.z .- zf[iz]))
         sr = fill(NaN, length(M))
@@ -175,6 +226,11 @@ for (set, ic, fng, fg, title) in CASES
                  (F[(ic,m)][i,iz]/F[("gaussian",m)][i,iz])/sr[i] : NaN for i in good ])
             @printf(" %-8s", isempty(v) ? "-" : @sprintf("%.3f", median(v)))
         end
+        Fk = Fk_for(ic)
+        for (nm, fn, _, _) in ANA
+            v = filter(isfinite, [ ana_eval(fn, M[i], zf[iz], Fk)/sr[i] for i in good ])
+            @printf(" %-8s", isempty(v) ? "-" : @sprintf("%.3f", median(v)))
+        end
         println()
     end
 end
@@ -182,6 +238,15 @@ end
 # Aggregate over the three high-redshift cases, where the response actually discriminates.
 # sum |ln(method/simulated)| -- symmetric in over- and under-prediction, so a method that
 # overshoots one sign and undershoots the other is penalised rather than averaging to 1.
+println("\nExpansion parameter |S3|*sigma/D(z) at z1 (LV is quoted valid for <~ 0.1):")
+for (set, ic, fng, fg, title) in CASES
+    isfile(joinpath(T,"frmf_$(set).h5")) || continue
+    F = frmf_for(set); M = F[:M]; zf = F[:z]; Fk = Fk_for(ic)
+    v = [s3sigma(M[i], zf[1], Fk) for i in eachindex(M)]
+    w = filter(isfinite, v)
+    @printf("  %-28s z=%.2f: %.2f - %.2f\n", title, zf[1], minimum(w), maximum(w))
+end
+
 println("\nAggregate at z1 (sum of |ln(method/sim)| over the three PNG variants; lower = better):")
 agg = Dict{String,Float64}()
 for (set, ic, fng, fg, title) in CASES
@@ -204,6 +269,12 @@ for (set, ic, fng, fg, title) in CASES
         v = filter(isfinite, [ (ok(F[(ic,m)][i,1]) && ok(F[("gaussian",m)][i,1])) ?
              (F[(ic,m)][i,1]/F[("gaussian",m)][i,1])/sr[i] : NaN for i in good ])
         isempty(v) || (agg[m] = get(agg, m, 0.0) + abs(log(median(v))))
+    end
+    Fk = Fk_for(ic)
+    for (nm, fn, _, _) in ANA
+        v = filter(x -> isfinite(x) && x > 0,
+                   [ ana_eval(fn, M[i], zf[1], Fk)/sr[i] for i in good ])
+        isempty(v) || (agg[nm] = get(agg, nm, 0.0) + abs(log(median(v))))
     end
 end
 for (m, v) in sort(collect(agg), by=x->x[2])

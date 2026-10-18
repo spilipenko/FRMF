@@ -14,6 +14,8 @@
 using HDF5, Printf, Statistics
 using PythonPlot
 const plt = PythonPlot.pyplot
+include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))
+using .FRMF
 
 const T = joinpath(@__DIR__, "..", "results", "comparison", "total")
 outdir = length(ARGS) >= 1 ? ARGS[1] : T
@@ -25,6 +27,12 @@ const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
 # Read straight from the fc_scan parts rather than duplicated into the total/ collection, so
 # there is one copy of those runs and it cannot drift.
 const FCDIR = joinpath(@__DIR__, "..", "results", "comparison", "fc_scan", "parts")
+# Analytic reference mass functions. Both are GAUSSIAN predictions, so on the non-Gaussian
+# panels they are the Gaussian baseline rather than a prediction for that model -- the analytic
+# non-Gaussian predictions (LV/MVJ/Grossi) live on the response figures, where they belong.
+const COSMO = with_pk_table(planck2015(),
+                  load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
+const A_NORM = normalize_amplitude(COSMO)
 const LABEL  = Dict("PR4f095"=>"PR4 (\$f_c\$=0.95)",
                     "A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
                     "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)", "E2"=>"E2 (ODE table)",
@@ -99,8 +107,12 @@ for (set, ic, simfile, title) in CASES
         se = [ (v=filter(ok, S.n[:,iz_s,i]); length(v)>1 ? std(v)/sqrt(length(v)) : NaN)
                for i in eachindex(M) ]
         ax = fig.add_subplot(2, 4, col)
+        nps  = [ps_hmf(M[i], zf[iz_f], A_NORM, COSMO) for i in eachindex(M)]
+        nsmt = [smt_hmf(M[i], zf[iz_f], A_NORM, COSMO) for i in eachindex(M)]
         ax.errorbar(M, mask(sm), yerr=se, color="black", lw=1.8, ls="--", marker="s", ms=4,
                     capsize=2, zorder=10, label="simulation")
+        ax.plot(M, mask(nps),  color="#555555", lw=1.3, ls="--", label="PS (Gaussian)")
+        ax.plot(M, mask(nsmt), color="#555555", lw=1.3, ls=":",  label="SMT (Gaussian)")
         for m in ms
             haskey(F, (ic,m)) || continue
             v = F[(ic,m)][:, iz_f]
@@ -155,7 +167,8 @@ for (set, ic, simfile, title) in CASES
     F = frmf_for(set); S = simdata(simfile); M = F[:M]; zf = F[:z]
     izf = [1, length(zf)]
     @printf("\n%s\n  %-8s", title, "z")
-    for m in vcat(FRMF_M, CAT_M); @printf(" %-8s", m); end; println()
+    for m in vcat(FRMF_M, CAT_M); @printf(" %-8s", m); end
+    @printf(" %-8s %-8s\n", "PS", "SMT")
     for i in izf
         iz_s = argmin(abs.(S.z .- zf[i]))
         sm = [ (v=filter(ok, S.n[:,iz_s,j]); isempty(v) ? NaN : mean(v)) for j in eachindex(M) ]
@@ -166,6 +179,11 @@ for (set, ic, simfile, title) in CASES
             if !haskey(F,(ic,m)); @printf(" %-8s", "-"); continue; end
             v = F[(ic,m)][:, i]
             w = filter(isfinite, [ (ok(v[j]) && ok(sm[j])) ? v[j]/sm[j] : NaN for j in good ])
+            @printf(" %-8s", isempty(w) ? "-" : @sprintf("%.3f", median(w)))
+        end
+        for fn in (ps_hmf, smt_hmf)
+            w = filter(isfinite, [ ok(sm[j]) ? fn(M[j], zf[i], A_NORM, COSMO)/sm[j] : NaN
+                                   for j in good ])
             @printf(" %-8s", isempty(w) ? "-" : @sprintf("%.3f", median(w)))
         end
         println()
