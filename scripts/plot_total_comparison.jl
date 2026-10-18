@@ -22,7 +22,12 @@ outdir = length(ARGS) >= 1 ? ARGS[1] : T
 mkpath(outdir)
 
 const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
+const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095", "PIN"]
+# PINOCCHIO V5.1 on the same tabulated ICs, same seeds, binned on the same grid -- the
+# "other method" reference. Baldi only: it was not run for the Stahl box.
+const PINF = joinpath(@__DIR__, "..", "results", "comparison", "total", "pin_mf_tab.h5")
+const PINKEY = Dict("gaussian"=>"baldi_tab_gaussian", "p1e4"=>"baldi_tab_fnl_tanh_p1e4",
+                    "m1e4"=>"baldi_tab_fnl_tanh_m1e4")
 # PR4 at f_c = 0.95, the value fitted to the simulated amplitude in results/comparison/fc_scan.
 # Read straight from the fc_scan parts rather than duplicated into the total/ collection, so
 # there is one copy of those runs and it cannot drift.
@@ -37,11 +42,11 @@ const LABEL  = Dict("PR4f095"=>"PR4 (\$f_c\$=0.95)",
                     "A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
                     "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)", "E2"=>"E2 (ODE table)",
                     "E2mod"=>"E2 (0.84)", "P1"=>"P1", "PR1"=>"PR1", "PR2"=>"PR2",
-                    "PR3"=>"PR3", "PR4"=>"PR4")
+                    "PR3"=>"PR3", "PR4"=>"PR4", "PIN"=>"PINOCCHIO")
 const COL = Dict("A"=>"#7f7f7f", "B"=>"#1f77b4", "D"=>"#2a7f3f", "DD"=>"#8c564b",
                  "E"=>"#e08214", "E2"=>"#c2381f", "E2mod"=>"#d98cb3",
                  "P1"=>"#7f7f7f", "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
-                 "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e")
+                 "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e", "PIN"=>"#17a2b8")
 
 # (set, ic, simulation file, pretty title)
 const CASES = [
@@ -77,6 +82,22 @@ function frmf_for(set)
                     end
                 end
                 acc === nothing || (d[(ic,"PR4f095")] = acc)
+                # PINOCCHIO, mean over its 8 seeds, on the shared mass grid
+                if set == "baldi" && isfile(PINF) && haskey(PINKEY, ic)
+                    h5open(PINF, "r") do g
+                        n = read(g[PINKEY[ic]]["n"])          # [seed, z, M]
+                        pz = read(g["z"]); nm = size(n, 3)
+                        a2 = fill(NaN, nm, length(d[:z]))
+                        for jz in 1:length(d[:z])
+                            k = argmin(abs.(pz .- d[:z][jz]))
+                            for i in 1:nm
+                                w = filter(x -> isfinite(x) && x > 0, n[:, k, i])
+                                isempty(w) || (a2[i, jz] = sum(w)/length(w))
+                            end
+                        end
+                        d[(ic,"PIN")] = a2
+                    end
+                end
             end
             d
         end

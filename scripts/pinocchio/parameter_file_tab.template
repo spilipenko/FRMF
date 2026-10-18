@@ -1,0 +1,49 @@
+# PINOCCHIO parameter file: FRMF Baldi box (512^3, 100 Mpc/h), TABULATED-P(k) re-run.
+#
+# Two corrections relative to parameter_file.template, which drove the 2026-09-27 runs:
+#
+# 1. Cosmology matches what the Gadget runs evolved and what FRMF uses (planck2015):
+#    Omega0 0.3175, OmegaLambda 0.6825, OmegaBaryon 0.049, Hubble100 0.6711.
+#    The old template had 0.307115/0.692885/0.048206/0.6777 -- Omega_m off by 3.4%,
+#    h by 1% -- shifting rho_bar_m, the mass-radius relation and D(z), so PINOCCHIO
+#    was computing a mass function for a different universe than the simulations.
+#
+# 2. FileWithInputSpectrum is the spectrum the tabulated ICs were deconvolved with:
+#    Planck_z99 normalised to sigma_8 = 0.834 at z=0 (modelSigma8 in the ginnungagap
+#    .ini). The old runs used Pk.input_z0.dat at sigma_8 = 0.8288. Sigma8 = 0 keeps
+#    the table's own normalisation, so this file sets it.
+#
+# NOTE: PINOCCHIO reads lines into a 100-char buffer (SBLENGTH) and only skips a line
+# whose first token starts with # or %. Longer lines are truncated and the remainder is
+# parsed as a tag. Keep every line here, comments included, under 99 characters.
+RunFlag                @RUN@
+OutputList             outputs
+BoxSize                100
+BoxInH100
+GridSize               512
+RandomSeed             @SEED@
+Omega0                 0.3175
+OmegaLambda            0.6825
+OmegaBaryon            0.049
+Hubble100              0.6711
+Sigma8                 0.0          % 0 = keep the normalisation of the tabulated P(k)
+PrimordialIndex        0.9624
+DEw0                   -1.0
+DEwa                   0.0
+TabulatedEoSfile       no
+FileWithInputSpectrum  Pk_frmf_tab_s8_0834_z0.dat
+InputSpectrum_UnitLength_in_cm 0    % table is in h/Mpc
+WDM_PartMass_in_kev    0.0
+BoundaryLayerFactor    3.0
+MaxMem                 9000
+MaxMemPerParticle      300
+PredPeakFactor         1.5
+CatalogInAscii
+OutputInH100
+NumFiles               1
+MinHaloMass            10
+AnalyticMassFunction   9
+DoNotWriteHistories
+StartingzForPLC        -1
+LastzForPLC            0.0
+PLCAperture            30

@@ -28,15 +28,20 @@ outdir = length(ARGS) >= 1 ? ARGS[1] : T
 mkpath(outdir)
 
 const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
+const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095", "PIN"]
+# PINOCCHIO V5.1 on the same tabulated ICs, same seeds, binned on the same grid -- the
+# "other method" reference. Baldi only: it was not run for the Stahl box.
+const PINF = joinpath(@__DIR__, "..", "results", "comparison", "total", "pin_mf_tab.h5")
+const PINKEY = Dict("gaussian"=>"baldi_tab_gaussian", "p1e4"=>"baldi_tab_fnl_tanh_p1e4",
+                    "m1e4"=>"baldi_tab_fnl_tanh_m1e4")
 const LABEL  = Dict("PR4f095"=>"PR4 (\$f_c\$=0.95)", "A"=>"A (exceedance)", "B"=>"B (shoreline)",
                     "D"=>"D (ST barrier)", "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)",
                     "E2"=>"E2 (ODE table)", "E2mod"=>"E2 (0.84)", "P1"=>"P1", "PR1"=>"PR1",
-                    "PR2"=>"PR2", "PR3"=>"PR3", "PR4"=>"PR4")
+                    "PR2"=>"PR2", "PR3"=>"PR3", "PR4"=>"PR4", "PIN"=>"PINOCCHIO")
 const COL = Dict("A"=>"#7f7f7f", "B"=>"#1f77b4", "D"=>"#2a7f3f", "DD"=>"#8c564b",
                  "E"=>"#e08214", "E2"=>"#c2381f", "E2mod"=>"#d98cb3",
                  "P1"=>"#7f7f7f", "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
-                 "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e")
+                 "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e", "PIN"=>"#17a2b8")
 
 # (set, NG ic, NG sim file, Gaussian sim file, title)
 const CASES = [
@@ -103,6 +108,22 @@ function frmf_for(set)
                     end
                 end
                 acc === nothing || (d[(ic,"PR4f095")] = acc)
+                # PINOCCHIO, mean over its 8 seeds, on the shared mass grid
+                if set == "baldi" && isfile(PINF) && haskey(PINKEY, ic)
+                    h5open(PINF, "r") do g
+                        n = read(g[PINKEY[ic]]["n"])          # [seed, z, M]
+                        pz = read(g["z"]); nm = size(n, 3)
+                        a2 = fill(NaN, nm, length(d[:z]))
+                        for jz in 1:length(d[:z])
+                            k = argmin(abs.(pz .- d[:z][jz]))
+                            for i in 1:nm
+                                w = filter(x -> isfinite(x) && x > 0, n[:, k, i])
+                                isempty(w) || (a2[i, jz] = sum(w)/length(w))
+                            end
+                        end
+                        d[(ic,"PIN")] = a2
+                    end
+                end
             end
         end
         d
@@ -247,8 +268,10 @@ for (set, ic, fng, fg, title) in CASES
     @printf("  %-28s z=%.2f: %.2f - %.2f\n", title, zf[1], minimum(w), maximum(w))
 end
 
-println("\nAggregate at z1 (sum of |ln(method/sim)| over the three PNG variants; lower = better):")
-agg = Dict{String,Float64}()
+println("\nAggregate at z1 (MEAN |ln(method/sim)| over the PNG variants a method covers;")
+println("lower = better. PINOCCHIO covers only the two Baldi variants, so a sum would")
+println("flatter it against methods that also carry Stahl -- hence the mean.)")
+agg = Dict{String,Float64}(); nvar = Dict{String,Int}()
 for (set, ic, fng, fg, title) in CASES
     isfile(joinpath(T,"frmf_$(set).h5")) || continue
     F = frmf_for(set); M = F[:M]; zf = F[:z]
@@ -268,16 +291,16 @@ for (set, ic, fng, fg, title) in CASES
         (haskey(F,(ic,m)) && haskey(F,("gaussian",m))) || continue
         v = filter(isfinite, [ (ok(F[(ic,m)][i,1]) && ok(F[("gaussian",m)][i,1])) ?
              (F[(ic,m)][i,1]/F[("gaussian",m)][i,1])/sr[i] : NaN for i in good ])
-        isempty(v) || (agg[m] = get(agg, m, 0.0) + abs(log(median(v))))
+        isempty(v) || (agg[m] = get(agg, m, 0.0) + abs(log(median(v))); nvar[m] = get(nvar, m, 0) + 1)
     end
     Fk = Fk_for(ic)
     for (nm, fn, _, _) in ANA
         v = filter(x -> isfinite(x) && x > 0,
                    [ ana_eval(fn, M[i], zf[1], Fk)/sr[i] for i in good ])
-        isempty(v) || (agg[nm] = get(agg, nm, 0.0) + abs(log(median(v))))
+        isempty(v) || (agg[nm] = get(agg, nm, 0.0) + abs(log(median(v))); nvar[nm] = get(nvar, nm, 0) + 1)
     end
 end
-for (m, v) in sort(collect(agg), by=x->x[2])
-    @printf("  %-9s %.3f\n", m, v)
+for (m, v) in sort([(k, agg[k]/nvar[k]) for k in keys(agg)], by=x->x[2])
+    @printf("  %-9s %.3f   (%d variant%s)\n", m, v, nvar[m], nvar[m]==1 ? "" : "s")
 end
 println("\nPLOT_DONE")
