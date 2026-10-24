@@ -434,6 +434,38 @@ the mass function is most barrier-sensitive. Full write-up:
 `results/comparison/p4_us{.h5,_scatter.pdf,_marginals.pdf}`; produced by
 `scripts/p4_us_distribution.jl` + `scripts/plot_p4_us.jl`.
 
+**b_phi = dln n/dln sigma_8 measurement (started 2026-10-24).** Measures the amplitude
+response of the mass function for every method, following Desjacques, Jeong & Schmidt
+1711.06745 Eq. (1.3), b_phi = 2 dln n/dln A_s = dln n/dln sigma_8. The reason to run it across
+methods rather than for one: that paper's Eq. (3.10) says the consistency relation
+b_phi = b_1^L delta_c holds *iff* the collapse barrier carries no explicit sigma_8 dependence,
+which splits our methods into a predicted-to-violate set (D via B_ST ~ sigma_R, D+D via
+scatter ~ sqrt(D_B) sigma_R, PR2 via B = delta_c + beta~ sigma_0 tau) and a predicted-to-satisfy
+set (B, P1, PR1 constant; E, PR3 Sandvik; E2, E2(0.84), PR4, PR4(0.95) ODE table). So it is a
+falsifiable test of the criteria, not just a characterisation. Reference curve: for a universal
+f(nu) the amplitude enters only through nu, giving b_phi = -dln[nu f(nu)]/dln nu, which is
+exactly nu^2-1 for Press-Schechter -- the same thing Eq. (1.5) gives with b_1^L = (nu^2-1)/delta_c.
+
+The one thing that is easy to get wrong: sigma_8 must be changed by REBUILDING the field at the
+new amplitude with f_NL fixed (`generate_fk_field` on a cosmology whose sigma8 is scaled), not by
+rescaling an existing delta. The physical d/dln A_s sends phi -> (1+e) phi, so the f_NL phi^2 term
+scales as (1+e)^2 while the linear term scales as (1+e); a uniform rescale moves both together and
+changes S_3 by 1/(1+e) instead of leaving the model alone.
+
+Pipeline: `scripts/bphi_scan.jl` (+ `run_bphi_scan.sh`, 210 units, resumable) ->
+`scripts/analyze_bphi.jl` -> `scripts/plot_bphi.jl`, all under `results/comparison/bphi/`.
+Nreal=4 because the +-d runs share white noise, so cosmic variance cancels in the ratio. A
+convergence sub-study (Gaussian x PR4(0.95), delta in 0.02..0.20) validates the 0.05 step against
+data. `FRMF_BP_OUT` relocates the data directory; the reduction was checked by injecting a known
+b_phi = 3.0 into a synthetic ladder and recovering 3.00 in every cell.
+
+Simulation counterpart: `scripts/make_ics_bphi.jl`. sigma_8 enters N-body ICs in two places and
+both are needed -- the white-noise file (only through the sqrt(A) f_NL residual, since the linear
+part reduces to amplitude-independent xi) and Ginnungagap's `modelSigma8`. Setting only the
+latter evolves a quadratic term at sqrt(A A') rather than A'. Because xi is sigma_8-independent,
+the Gaussian runs REUSE the existing `baldi_tab_gaussian_s<seed>.h5` with only modelSigma8
+changed; `--ini-table` prints the values. Not yet generated at production size.
+
 **Remote compute machines.** There are two. Both keep a project copy at `~/work/FRMF`,
 updated by rsync (see below), with `AMDGPU.jl` in the *global* Julia environment rather than
 the project — see "GPU Acceleration" above for why.
