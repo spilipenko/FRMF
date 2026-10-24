@@ -124,7 +124,15 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
       no explicit dependence : B, P1, PR1 (constant); E, PR3 (Sandvik); E2, E2(0.84), PR4, PR4(0.95)
       explicit dependence    : D (B_ST ~ sigma_R), D+D (scatter ~ sqrt(D_B) sigma_R),
                                PR2 (B = delta_c + beta~ sigma_0 tau)
-      A is exceedance rather than a barrier crossing and is listed for reference.
+      A is exceedance rather than a barrier crossing and is listed for reference -- it is
+      Press-Schechter on a realized field, so it is the one method that MUST return nu^2-1,
+      and how closely it does is the measurement's own validation.
+
+    Scope of the nu^2-1 reference: it assumes a universal f(nu) at the GAUSSIAN cosmology.
+    On the p1e4/m1e4 tables it is therefore a fiducial anchor, not a prediction -- a
+    non-Gaussian mass function is not universal in nu, and its b_phi is expected to differ.
+    It is also not the right reference for a rescaled barrier: a height factor f enters as
+    nu -> f nu, so the expectation becomes f^2 nu^2 - 1 (E2(0.84), PR4(0.95)).
     """
     println(io, hdr)
     for ic in ICS
@@ -148,6 +156,66 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
         end
         println(io, "(cells are  measured b_phi / nu^2-1 reference;  '.' = unit missing)")
     end
+    # The per-method table above takes each median over that method's OWN well-sampled bins,
+    # and methods differ in how far up in mass they reach. Since nu^2-1 climbs steeply with
+    # mass, that alone shifts both columns and makes methods not directly comparable to each
+    # other. Here every method is restricted to the SAME bins -- those well sampled for every
+    # method present at that (variant, z) -- so the spread is physics rather than mask.
+    println(io, "\n\n=== restricted to the mass bins common to all methods ===")
+    for ic in ICS
+        @printf(io, "\n--- %s ---\n", ic)
+        @printf(io, "%-10s", "method")
+        for z in ZS; @printf(io, "  %14s", @sprintf("z=%.2f", z)); end
+        println(io)
+        common = Dict{Int,Vector{Int}}()
+        for iz in 1:length(ZS)
+            have = [res[(ic, m, iz)].b for m in METHODS if haskey(res, (ic, m, iz))]
+            common[iz] = isempty(have) ? Int[] :
+                [i for i in eachindex(Mgrid) if all(b -> isfinite(b[i]), have)]
+        end
+        for m in METHODS
+            @printf(io, "%-10s", m)
+            for iz in 1:length(ZS)
+                ok = common[iz]
+                if haskey(res, (ic, m, iz)) && !isempty(ok)
+                    r = res[(ic, m, iz)]
+                    @printf(io, "  %7.2f/%6.2f", median(r.b[ok]), median(nu2m1(r.M, ZS[iz])[ok]))
+                else; @printf(io, "  %14s", haskey(res, (ic, m, iz)) ? "-" : "."); end
+            end
+            println(io)
+        end
+        @printf(io, "common bins per z: %s;  M range at z=%.2f: %.2e - %.2e\n",
+                join([length(common[iz]) for iz in 1:length(ZS)], ", "), ZS[1],
+                isempty(common[1]) ? NaN : Mgrid[minimum(common[1])],
+                isempty(common[1]) ? NaN : Mgrid[maximum(common[1])])
+    end
+
+    # Cleanest cross-method, cross-redshift statistic: b_phi in ONE fixed mass bin. Every
+    # method shares the same mass grid, so this needs no interpolation and no mask, and unlike
+    # a median over surviving bins it cannot move just because a method's coverage changed.
+    for Mref in (1e11, 1e12)
+        iref = argmin(abs.(log.(Mgrid) .- log(Mref)))
+        @printf(io, "\n\n=== b_phi in the single bin M = %.2e (nearest grid bin to %.0e) ===\n",
+                Mgrid[iref], Mref)
+        for ic in ICS
+            @printf(io, "\n--- %s ---\n%-10s", ic, "method")
+            for z in ZS; @printf(io, "  %10s", @sprintf("z=%.2f", z)); end
+            println(io)
+            for m in METHODS
+                @printf(io, "%-10s", m)
+                for iz in 1:length(ZS)
+                    if haskey(res, (ic, m, iz)) && isfinite(res[(ic, m, iz)].b[iref])
+                        @printf(io, "  %10.2f", res[(ic, m, iz)].b[iref])
+                    else; @printf(io, "  %10s", haskey(res, (ic, m, iz)) ? "-" : "."); end
+                end
+                println(io)
+            end
+            @printf(io, "%-10s", "nu^2-1")
+            for iz in 1:length(ZS); @printf(io, "  %10.2f", nu2m1(Mgrid, ZS[iz])[iref]); end
+            println(io)
+        end
+    end
+
     println(io, "\n=== step-size convergence: gaussian x PR4(0.95) ===")
     @printf(io, "%-10s", "dln s8")
     for z in ZS; @printf(io, "  %10s", @sprintf("z=%.2f", z)); end
