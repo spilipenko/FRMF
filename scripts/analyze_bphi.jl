@@ -119,11 +119,20 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
     N=512, L=100, n_R=30, Nreal=4; bins with < $(Int(MINCOUNT)) halos on either side dropped.
     Reference: nu^2-1, the Press-Schechter / consistency-relation value, median over the same bins.
 
-    Expected from 1711.06745 Sec. 3.1 (Eq. 3.10): the consistency relation holds iff the barrier
-    carries no explicit sigma_8 dependence.
-      no explicit dependence : B, P1, PR1 (constant); E, PR3 (Sandvik); E2, E2(0.84), PR4, PR4(0.95)
-      explicit dependence    : D (B_ST ~ sigma_R), D+D (scatter ~ sqrt(D_B) sigma_R),
-                               PR2 (B = delta_c + beta~ sigma_0 tau)
+    WHAT THIS DOES AND DOES NOT TEST. It measures b_phi. It does NOT on its own adjudicate
+    1711.06745 Eq. (3.10) (the consistency relation b_phi = b_1^L delta_c holds iff the barrier
+    has no explicit sigma_8 dependence), because that needs an INDEPENDENTLY measured Lagrangian
+    bias b_1^L. Comparing to nu^2-1 instead assumes the Press-Schechter b_1^L = (nu^2-1)/delta_c,
+    so a departure conflates "this method's f(nu) is not PS" with "this method violates the
+    relation". Settling Eq. (3.10) requires a separate-universe measurement of b_1^L (the
+    response to a long-wavelength density mode), which is a different run.
+
+    Classification note: PR2's barrier, delta_c/D + beta sqrt(3/2) tau(x), looked like it had an
+    explicit sigma_8 dependence, but tau is a LOCAL FIELD quantity that scales with the field
+    itself, so in units of sigma_8 the condition is a constant barrier plus an
+    amplitude-independent stochastic term -- unlike D's B_ST(sigma_R), which depends on a
+    cosmological parameter. PR2 therefore belongs with the methods expected to satisfy the
+    relation, and the measurement agrees.
       A is exceedance rather than a barrier crossing and is listed for reference -- it is
       Press-Schechter on a realized field, so it is the one method that MUST return nu^2-1,
       and how closely it does is the measurement's own validation.
@@ -213,6 +222,39 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
             @printf(io, "%-10s", "nu^2-1")
             for iz in 1:length(ZS); @printf(io, "  %10.2f", nu2m1(Mgrid, ZS[iz])[iref]); end
             println(io)
+        end
+    end
+
+    # Effective-nu summary. If a method's response is PS-like up to a rescaling of nu, then
+    #     b_phi = a_eff nu^2 - 1,
+    # so a_eff = (b_phi+1)/nu^2 should be one number per method, independent of z and M.
+    # a_eff = 1 is Press-Schechter; a_eff = 1/(1+D_B) = 0.707 is the Sheth-Tormen calibration
+    # that a diffusing barrier of diffusion coefficient D_B implies; a barrier rescaled by a
+    # height factor f sends nu -> f nu and so multiplies a_eff by f^2.
+    #
+    # The z=0 column is numerically unstable and should not be weighted: nu^2 ~ 0.33 there, so
+    # dividing by it amplifies any small error in b_phi. Read the z = 5, 3, 1.5 columns.
+    println(io, "\n\n=== effective-nu summary: a_eff = (b_phi+1)/nu^2 ===")
+    for ic in ICS
+        @printf(io, "\n--- %s ---\n%-10s", ic, "method")
+        for z in ZS; @printf(io, "  %8s", @sprintf("z=%.2f", z)); end
+        @printf(io, "   %9s %8s\n", "z>=1.5", "spread")
+        for m in METHODS
+            @printf(io, "%-10s", m); per = Float64[]
+            for iz in 1:length(ZS)
+                if haskey(res, (ic, m, iz))
+                    r = res[(ic, m, iz)]; n2 = nu2m1(r.M, ZS[iz]) .+ 1
+                    v = [(r.b[i] + 1)/n2[i] for i in eachindex(r.b) if isfinite(r.b[i])]
+                    if isempty(v); @printf(io, "  %8s", "-")
+                    else
+                        @printf(io, "  %8.3f", median(v))
+                        ZS[iz] >= 1.0 && push!(per, median(v))
+                    end
+                else; @printf(io, "  %8s", "."); end
+            end
+            isempty(per) ? println(io) :
+                @printf(io, "   %9.3f %8.3f\n", median(per),
+                        length(per) > 1 ? maximum(per) - minimum(per) : NaN)
         end
     end
 

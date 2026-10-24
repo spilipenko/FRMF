@@ -439,12 +439,25 @@ response of the mass function for every method, following Desjacques, Jeong & Sc
 1711.06745 Eq. (1.3), b_phi = 2 dln n/dln A_s = dln n/dln sigma_8. The reason to run it across
 methods rather than for one: that paper's Eq. (3.10) says the consistency relation
 b_phi = b_1^L delta_c holds *iff* the collapse barrier carries no explicit sigma_8 dependence,
-which splits our methods into a predicted-to-violate set (D via B_ST ~ sigma_R, D+D via
-scatter ~ sqrt(D_B) sigma_R, PR2 via B = delta_c + beta~ sigma_0 tau) and a predicted-to-satisfy
-set (B, P1, PR1 constant; E, PR3 Sandvik; E2, E2(0.84), PR4, PR4(0.95) ODE table). So it is a
-falsifiable test of the criteria, not just a characterisation. Reference curve: for a universal
-f(nu) the amplitude enters only through nu, giving b_phi = -dln[nu f(nu)]/dln nu, which is
-exactly nu^2-1 for Press-Schechter -- the same thing Eq. (1.5) gives with b_1^L = (nu^2-1)/delta_c.
+which would split our methods into a predicted-to-violate and a predicted-to-satisfy set.
+Reference curve: for a universal f(nu) the amplitude enters only through nu, giving
+b_phi = -dln[nu f(nu)]/dln nu, exactly nu^2-1 for Press-Schechter -- the same thing Eq. (1.5)
+gives with b_1^L = (nu^2-1)/delta_c.
+
+**COMPLETE 2026-10-24 (210 units, 6h30m, 0 failures) -- and the Eq. (3.10) framing above was
+wrong; see `results/comparison/bphi/FINDINGS.md`.** Comparing b_phi to nu^2-1 assumes the
+Press-Schechter b_1^L, so a departure conflates "non-PS f(nu)" with "violates the relation";
+adjudicating Eq. (3.10) needs an independently measured b_1^L (separate-universe response to a
+long-wavelength mode), which this pipeline does not do. D+D is the concrete trap: its a_eff =
+0.59 sits near the ST value 1/(1+D_B) = 0.707 implied by its own D_B = 0.41, so its large
+departure is a non-PS f(nu), not a broken relation. PR2 was also misclassified -- its tau is a
+local FIELD quantity that scales with the field, so in sigma_8 units it is a constant barrier
+plus amplitude-independent scatter, unlike D's B_ST(sigma_R) which depends on a cosmological
+parameter. What the run does establish: Method A returns nu^2-1 to <1% at all four redshifts
+(the external validation); b_phi is strongly PNG-dependent (2.74 / 6.53 / 15.41 at M=1.1e11,
+z=5 for f_NL = +1e4 / 0 / -1e4); each criterion is summarised by one redshift-stable a_eff over
+z=5-1.5; and barrier height enters as nu -> f nu, so f_c propagates as f_c^2 (PR4(0.95)
+measured 0.79 vs 0.80 predicted). z=0 is uninformative because nu^2 ~ 0.33 there.
 
 The one thing that is easy to get wrong: sigma_8 must be changed by REBUILDING the field at the
 new amplitude with f_NL fixed (`generate_fk_field` on a cosmology whose sigma8 is scaled), not by
