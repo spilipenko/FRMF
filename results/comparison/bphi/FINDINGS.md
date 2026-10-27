@@ -92,3 +92,68 @@ pipeline.
 - The simulation counterpart is specified and verified but not yet generated
   (`scripts/make_ics_bphi.jl`): 16 N-body runs, with the existing fiducial runs as the
   ladder's central point.
+
+---
+
+# Simulated b_phi: realization s1 (2026-10-27)
+
+First N-body measurement of the ladder. 4 runs (m1e4 and p1e4, each at sigma_8 e^{-0.05} and
+e^{+0.05}), 512^3, L=100, same seed within each pair so cosmic variance cancels in the
+derivative. Data `sim/`, tables `bphi_sim_summary.txt`, produced by `scripts/bphi_sim.jl`.
+
+## 6. Universality fails, and in opposite directions for the two PNG signs
+
+Median over bins measured by both simulation and method:
+
+| | z=5 | z=3 | z=1.5 |
+|---|---|---|---|
+| **m1e4 simulation** | 13.36 | 6.62 | 2.01 |
+| nu^2-1 (PS) | 5.83 | 3.10 | 1.41 |
+| **p1e4 simulation** | 3.47 | 2.02 | 0.74 |
+| nu^2-1 (PS) | 8.63 | 4.04 | 1.41 |
+
+At z=5 the Press-Schechter reference **underpredicts** m1e4 by 2.29x and **overpredicts**
+p1e4 by 2.49x. So b_phi = b_1^L delta_c with a Gaussian PS bias is not merely imprecise for
+strong PNG -- it fails with a sign that depends on the sign of f_NL, which is exactly the
+regime where scale-dependent-bias constraints use it. (|f_NL| = 1e4 is deliberately extreme;
+this does not transfer directly to f_NL ~ O(1-10).)
+
+## 7. Ranking of the collapse criteria
+
+Mean |ln(method/sim)| over the six (variant, z>=1) cells; z=0 excluded because b_phi passes
+through zero there and ratios are meaningless:
+
+| method | score | worst cell |
+|---|---|---|
+| **E2 (0.84)** | **0.095** | 1.30 |
+| D | 0.157 | 1.41 |
+| A | 0.168 | 1.36 |
+| PR2 | 0.180 | 1.64 |
+| PR4 | 0.181 | 1.41 |
+| PR3 | 0.225 | 1.45 |
+| PR4 (0.95) | 0.267 | 1.80 |
+| B | 0.278 | 1.56 |
+| PR1 | 0.348 | 3.13 |
+| P1 | 0.400 | 5.05 |
+| E | 0.416 | 1.99 |
+| E2 | 0.457 | 2.11 |
+| **D+D** | **0.649** | 3.20 |
+
+**E2(0.84) wins clearly** -- every cell within a factor 1.30, most within 1.14 -- and it is
+the only method that is good for both PNG signs. Note this is a different winner from the mass
+function itself, where PR4(0.95) was fitted and adopted: PR4(0.95) scores 0.267 here, good on
+m1e4 (1.06-1.22) but poor on p1e4 (1.19-1.80). A criterion calibrated to reproduce n(M) is not
+automatically the one that reproduces its amplitude response.
+
+**D+D is excluded**, at 2.6-3.2x the simulated value on m1e4 -- far outside one box pair's
+noise, and the sharpest discrimination between criteria the project has measured. It is
+asymmetric: on p1e4 it is only 1.08-1.60 off. The mass function alone could not separate these
+methods at all at z=0, where they all sit within ~20%.
+
+## 8. Caveats on this realization
+
+One box pair per variant, so no error bars yet; the m1e4 z=5 entry rests on a single mass bin
+clearing the 50-halo cut; individual bins at z>=1.5 scatter between 1.4 and 4.6 where the
+median is 2.0. The medians are the stable statistic and the ranking should be treated as
+provisional until seeds 2-4 land. The D+D exclusion and the universality result are both far
+larger than that scatter.

@@ -119,6 +119,36 @@ open(out, "w") do io
         end
         println(io)
     end
+    # Overall score: mean |ln(method/sim)| over every (variant, z) cell with z >= 1, each cell
+    # being the median over the bins both measured. z=0 is excluded -- b_phi passes through zero
+    # there, so a ratio is meaningless however good the agreement is.
+    println(io, "\n\n=== overall agreement: mean |ln(method/sim)| over (variant, z>=1) cells ===")
+    println(io, "Lower is better. z=0 excluded: b_phi crosses zero there, so ratios are unstable.")
+    score = Dict{String,Vector{Float64}}()
+    for v in VARIANTS
+        r = sim_bphi(v); r === nothing && continue
+        for iz in 1:length(r.z)
+            r.z[iz] >= 1.0 || continue
+            any(isfinite, r.b[iz,:]) || continue
+            for m in METHODS
+                k = "$(v)/$(m)/z$(iz)"
+                (frmf !== nothing && haskey(frmf, k)) || continue
+                fv = read(frmf[k])
+                ok = [i for i in eachindex(r.M) if isfinite(r.b[iz,i]) && isfinite(fv[i])]
+                isempty(ok) && continue
+                sv, mv = median(r.b[iz,ok]), median(fv[ok])
+                (sv > 0 && mv > 0) || continue
+                push!(get!(score, m, Float64[]), abs(log(mv/sv)))
+            end
+        end
+    end
+    @printf(io, "\n  %-10s %8s %8s   %s\n", "method", "score", "cells", "ratios per cell")
+    for (m, v) in sort(collect(score), by = x -> mean(x[2]))
+        @printf(io, "  %-10s %8.3f %8d   %s\n", m, mean(v), length(v),
+                join([@sprintf("%.2f", exp(x)) for x in v], " "))
+    end
+    println(io, "\n  (ratios printed as exp|ln|, i.e. always >= 1: the factor by which the")
+    println(io, "   method and the simulation differ, in whichever direction)")
 end
 frmf === nothing || close(frmf)
 print(read(out, String))
