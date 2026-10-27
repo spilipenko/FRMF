@@ -61,8 +61,13 @@ M_grid = mass_from_R.(exp.(range(log(3cell), log(L_RUN/4), length=N_R)), Ref(cos
 # only boxes whose snaps 0-3 are all present
 boxes = Tuple{Int,String}[]
 for d in sort(readdir(SIMROOT))
-    startswith(d, prefix * "_s") || continue
+    # Match the seed suffix and require what precedes it to be EXACTLY the prefix. A
+    # startswith() test is not enough once sigma_8-displaced runs exist: with
+    # prefix="baldi_tab_fnl_tanh_m1e4", the directory "..._m1e4_s8M050_s1" also starts with
+    # prefix*"_s" and ends in "_s1", so it would be read as fiducial seed 1 and collide with
+    # the real one.
     sd = match(r"_s(\d+)$", d); sd === nothing && continue
+    d[1:end-length(sd.match)] == prefix || continue
     all(isfile(joinpath(SIMROOT, d, "rockstar", "out_id_$(s).list")) for s in SNAPS) || continue
     push!(boxes, (parse(Int, sd.captures[1]), d))
 end
