@@ -7,7 +7,7 @@
 # generations). out_id_4 duplicates out_id_3 in this run generation and is excluded.
 #
 # Usage: FRMF_SIMROOT=... julia --project=. scripts/extract_sim_mf.jl <variant_prefix> <out.h5>
-#   e.g. ... scripts/extract_sim_mf.jl baldi_tab_fnl_tanh_p1e4 sim_mf_p1e4.h5
+#   e.g. ... scripts/extract_sim_mf.jl baldi_tab_fnl_tanh_p1e4 sim_baldi_tab_fnl_tanh_p1e4.h5
 
 using Printf, Statistics, HDF5
 include(joinpath(@__DIR__, "..", "src", "FRMF.jl"))

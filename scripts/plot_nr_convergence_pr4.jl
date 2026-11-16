@@ -1,5 +1,5 @@
 # scripts/plot_nr_convergence_pr4.jl
-# Does sub-grid interpolation of Rmax remove PR4's n_R dependence?
+# Does sub-grid interpolation of Rmax remove peak-radius (ODE table)'s n_R dependence?
 # Left column: mass functions at each n_R. Right: integrated abundance above fixed cuts vs n_R,
 # which is binning-independent and so the honest way to compare different filter grids.
 #

@@ -1,7 +1,7 @@
 # scripts/nr_convergence_pr4.jl
-# Does sub-grid interpolation of Rmax remove Method PR's dependence on the filter count n_R?
+# Does sub-grid interpolation of Rmax remove peak-radius's dependence on the filter count n_R?
 #
-# PR floors each peak's barrier crossing to the filter grid unless `interpolate=true`. That
+# compute_pp (peak-radius) floors each peak's barrier crossing to the filter grid unless `interpolate=true`. That
 # flooring bias is one grid step at worst, and since dlnM = 3*dlnR exactly, one step is one mass
 # bin -- so the bias shrinks as 1/n_R and the mass function must drift with n_R. Interpolation
 # locates the crossing between grid points, so it should largely remove that drift. This script
@@ -44,7 +44,7 @@ cosmo = with_pk_table(planck2015(),
             load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
 A = normalize_amplitude(cosmo)
 
-@printf("PR4 n_R convergence: N=%d L=%.0f seed=%d, n_R=%s, device=%s, threads=%d\n\n",
+@printf("peak-radius (ODE table) n_R convergence: N=%d L=%.0f seed=%d, n_R=%s, device=%s, threads=%d\n\n",
         N_RUN, L_RUN, SEED, NRS, USE_GPU ? "gpu" : "cpu", Threads.nthreads()); flush(stdout)
 
 dh, norm, _ = generate_field(N_RUN, L_RUN, A, cosmo; seed=SEED)

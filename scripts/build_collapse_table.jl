@@ -1,6 +1,6 @@
 # scripts/build_collapse_table.jl
-# One-time precomputation of the T(u,s) BM96 ellipsoidal-collapse table for
-# Method E2/P4 (FRMF_project.md Sec 3.6, Sec 5.5). Bisects the trial trace
+# One-time precomputation of the T(u,s) BM96 ellipsoidal-collapse table used by
+# ODETableBarrier (FRMF_project.md Sec 3.6). Bisects the trial trace
 # delta over [delta_c, 8*delta_c] at each (u,s) grid point, using the
 # EllipsoidalCollapse ODE as the black box; T = Inf where even 8*delta_c does
 # not collapse by abar=1.

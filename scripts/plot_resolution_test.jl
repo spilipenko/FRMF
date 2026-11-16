@@ -27,9 +27,9 @@ dat = h5open(joinpath(R,"resolution_test.h5"),"r") do f
     end
     d
 end
-# simulation, for context only (binned on the N=512 grid)
-Msim, zsim, nsim = h5open(joinpath(R,"gaussian_audit.h5"),"r") do f
-    (read(f["M"]), read(f["z"]), read(f["n_sim"]))
+# simulation, for context only (seed 1 — the same seed PR4 uses; tabulated P(k), binned on the N=512 grid)
+Msim, zsim, nsim = h5open(joinpath(R,"total","sim_baldi_tab_gaussian.h5"),"r") do f
+    (read(f["M"]), read(f["z"]), read(f["n_sim"])[1, :, :])
 end
 
 ok(x) = isfinite(x) && x > 0
@@ -44,9 +44,9 @@ for (im, mt) in enumerate(mtags), (iz, z) in enumerate(ZS)
     p = (im-1)*2 + iz
     ax = fig.add_subplot(2, 2, p)
     js = argmin(abs.(zsim .- z))
-    sm = [ (v=filter(ok, nsim[:,js,i]); isempty(v) ? NaN : mean(v)) for i in eachindex(Msim) ]
+    sm = [ ok(nsim[js,i]) ? nsim[js,i] : NaN for i in eachindex(Msim) ]
     ax.plot(Msim, mask(sm), color="black", lw=1.5, ls="--", marker="s", ms=3.5,
-            alpha=0.75, label="simulation (8 boxes)")
+            alpha=0.75, label="simulation (seed 1)")
     for (N,cfg) in CFGS
         M = dat[(N,:M)]
         v = dat[(N,cfg,mt,iz)]
