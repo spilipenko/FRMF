@@ -79,6 +79,27 @@ Peak-patch rewrite plan and its open questions: `PEAKPATCH_BM96_PLAN.md`.
 Run tests: `julia --project=. test/runtests.jl`  
 Always run with `--project=.` from the repo root.
 
+### Public-Release Cleanup Plan (active on branch `cleanup-public`)
+
+`master` is tagged `pre-cleanup` (the stabilized pre-refactor state). Old-vs-new output is
+checked by running the test suite and a dump-and-diff script against `pre-cleanup` in a
+`git worktree` (`../FRMF-old`). One commit per step, in this order:
+
+1. **Rename the three entry points** (behavior-preserving; `TRANSITION.md` is the old→new map):
+   `compute_frmf(shoreline=false)` → `compute_exceedance`, `compute_frmf(shoreline=true)` →
+   `compute_shoreline`, `compute_pr` → `compute_pp`. Remove old `compute_pp` (peak-patch),
+   `compute_pp_bm96`, and the `shoreline` kwarg. All three take `barrier::AbstractBarrier`
+   only (drop the `:constant`/`:ST`/`(:diffusing,D_B)`/`:deformation` symbol API).
+   `compute_exceedance` gains full barrier support (FRMF_project §5.5 "Method C", ×2).
+   Verify: test suite passes and matches `pre-cleanup` output for the same parameters.
+2. **Remove stale code/artifacts**: `src/PeakPatchBM.jl`, `src/.ipynb_checkpoints/`, retired
+   notebooks, `FRMF_project_old.md`. Decide whether to keep or drop `PEAKPATCH_BM96_PLAN.md`.
+3. **Write clean usage notebooks** on the new API (replace the phase/exploration notebooks).
+4. **Rewrite `FRMF_project.md`** as an AI-rebuildable spec + full algorithm documentation;
+   reconcile it against the current code and list every divergence (forgotten nuances).
+5. **Purge letter-based method names** ("Method A/E2/P4/...") from code, comments, notebooks,
+   and docs, using `TRANSITION.md` (which must be double-checked before steps 3-5).
+
 ### Code Structure
 
 ```
