@@ -16,8 +16,8 @@ Abstract type for shoreline collapse barriers. All subtypes implement:
 
   setup!(b, N, L, sigma_arr; to_device=identity)
     Allocate scratch arrays and precompute static data. Called once per
-    `compute_frmf`/`compute_pp` call, after `sigma_arr` is known. `to_device` is the same
-    array constructor `compute_frmf`/`compute_pp` uses for the main field pipeline
+    `compute_exceedance`/`compute_shoreline`/`compute_pp` call, after `sigma_arr` is known.
+    `to_device` is the same array constructor the calling method uses for the main field pipeline
     (default `identity` = CPU); barriers with GPU-capable scratch state (`DeformationBarrier`,
     `ESPTauBarrier`) allocate their arrays via it so `compute_step!` can run entirely on
     device. Barriers with no such state (`ConstantBarrier`, `STBarrier`) or state that
@@ -61,7 +61,7 @@ Abstract type for shoreline collapse barriers. All subtypes implement:
     provided; the caller only invokes it when `compute_step!` returned `nothing`.
     Returns a reference to the barrier's own scratch array (e.g. `b.dell_arr`), reused
     and overwritten on the next call -- consume the result before calling again (as the
-    R/z loop in `compute_frmf`/`compute_pp` does) or `copy()` it if a snapshot across
+    R/z loop in `compute_exceedance`/`compute_shoreline`/`compute_pp` does) or `copy()` it if a snapshot across
     calls is needed.
 
   barrier_name(b) -> String
@@ -198,7 +198,7 @@ rescaled threshold.
 GPU-capable: `setup!(b, N, L, sigma_arr; to_device=CuArray)` allocates this barrier's
 scratch arrays on device, so `compute_step!` runs the six-FFT tensor computation
 (`compute_psi_tensor!`) and the per-cell Sandvik reduction (`compute_delta_ell!`) entirely
-on GPU when `compute_pp`/`compute_frmf` pass a matching device field. The eigenvalue solve
+on GPU when `compute_pp`/`compute_shoreline` pass a matching device field. The eigenvalue solve
 (`symmetric3x3_eigenvalues`) runs in Float32 on GPU rather than Float64 as on CPU; validated
 in test/runtests.jl ("symmetric3x3_eigenvalues: Float32 vs Float64") to a worst-case 2.1e-5
 relative error in δ_ell over 30665 realistic + adversarial (near-degenerate) matrices --

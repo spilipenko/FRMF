@@ -113,10 +113,10 @@ cosmo = planck2015()
         @test ps_hmf(1e13, 0.0, A, cosmo) > ps_hmf(1e15, 0.0, A, cosmo)
     end
 
-    @testset "compute_frmf Nreal averaging" begin
+    @testset "compute_shoreline Nreal averaging" begin
         N, L = 32, 30.0
-        r1 = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7)
-        r2 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7)
+        r1 = compute_shoreline(N, L, 0.0, cosmo; Nreal=1, seed=7)
+        r2 = compute_shoreline(N, L, 0.0, cosmo; Nreal=2, seed=7)
         # Shape unchanged
         @test length(r1.M) == length(r2.M)
         @test length(r1.n) == length(r2.n)
@@ -126,7 +126,7 @@ cosmo = planck2015()
         @test all(r2.f .>= 0.0)
         @test all(r2.f .<= 1.0)
         # Progress bar path: must run without error
-        r3 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, show_progress=true)
+        r3 = compute_shoreline(N, L, 0.0, cosmo; Nreal=2, seed=7, show_progress=true)
         @test r3.f == r2.f
         # s3 fields present and correctly shaped
         @test length(r1.s3_mean) == length(r1.M)
@@ -143,27 +143,27 @@ cosmo = planck2015()
         @test all(r1.n_std .== 0.0)
         # Nreal=2: n_std is non-negative; mean n unchanged (differencing commutes with mean)
         @test all(r2.n_std .>= 0.0)
-        @test r2.n ≈ compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7).n rtol=1e-12
+        @test r2.n ≈ compute_shoreline(N, L, 0.0, cosmo; Nreal=2, seed=7).n rtol=1e-12
         # Custom generator: NG field with fNL=100 differs from Gaussian at same seed
         gen_ng = (N, L, A, c; seed=42) -> generate_ng_field(N, L, A, c, 100.0; seed=seed)
-        r_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, generator=gen_ng)
+        r_ng = compute_shoreline(N, L, 0.0, cosmo; Nreal=1, seed=7, generator=gen_ng)
         @test length(r_ng.M) == length(r1.M)
         @test r_ng.f != r1.f
     end
 
-    @testset "compute_frmf paired realizations" begin
+    @testset "compute_shoreline paired realizations" begin
         N, L = 32, 30.0
 
         # Gaussian paired, Nreal=1: s3_mean must be exactly 0 per pair
         # because δ⁻ = −δ⁺ so s3⁻ = −s3⁺ and the pair average cancels.
-        rp1 = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true)
+        rp1 = compute_shoreline(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true)
         @test all(rp1.s3_mean .== 0.0)
         @test all(rp1.f .>= 0.0)
         @test all(rp1.f .<= 1.0)
         @test all(rp1.s3_std .== 0.0)   # Nreal=1 → std undefined, stored as 0
 
         # Gaussian paired, Nreal=2: std is non-negative; f differs from Nreal=1
-        rp2 = compute_frmf(N, L, 0.0, cosmo; Nreal=2, seed=7, paired=true)
+        rp2 = compute_shoreline(N, L, 0.0, cosmo; Nreal=2, seed=7, paired=true)
         @test all(rp2.s3_mean .== 0.0)  # each pair still cancels exactly
         @test all(rp2.s3_std  .== 0.0)  # both pairs give s3=0, so std=0 too
         @test rp1.f != rp2.f            # different number of pairs → different f
@@ -171,7 +171,7 @@ cosmo = planck2015()
         # PNG paired via single generator with anti kwarg: signal preserved (s3_mean ≠ 0)
         fNL = 100.0
         gen_ng = (N,L,A,c; seed=42, anti=false) -> generate_ng_field(N,L,A,c,fNL; seed=seed, anti=anti)
-        rp_ng = compute_frmf(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true, generator=gen_ng)
+        rp_ng = compute_shoreline(N, L, 0.0, cosmo; Nreal=1, seed=7, paired=true, generator=gen_ng)
         @test length(rp_ng.M) == length(rp1.M)
         @test !all(rp_ng.s3_mean .== 0.0)   # PNG signal survives pairing
 
@@ -464,13 +464,13 @@ end
     @test dh_p ≠ -dh_a          # not a simple negation (NG correction survives)
 end
 
-@testset "compute_frmf multi-z" begin
+@testset "compute_shoreline multi-z" begin
     N, L = 32, 30.0
     z_vec = [0.0, 0.5, 1.0]
 
-    res_vec = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
-    res_sc0 = compute_frmf(N, L, 0.0,   cosmo; n_R=8, seed=1, Nreal=1)
-    res_sc1 = compute_frmf(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
+    res_vec = compute_shoreline(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
+    res_sc0 = compute_shoreline(N, L, 0.0,   cosmo; n_R=8, seed=1, Nreal=1)
+    res_sc1 = compute_shoreline(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
 
     # Vector z → 2D arrays for z-dependent fields
     @test size(res_vec.f)     == (8, 3)
@@ -510,7 +510,7 @@ end
     @test all(res_sc0.NgtM_std .== 0)
 
     # Nreal=2 paired multi-z: n_std and NgtM_std non-zero, shapes correct
-    res2 = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
+    res2 = compute_shoreline(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
     @test size(res2.n_std)    == (8, 3)
     @test size(res2.NgtM_std) == (8, 3)
     @test all(res2.n_std    .>= 0)
@@ -520,15 +520,15 @@ end
     rho_m = rho_bar_m(cosmo)
     @test res_sc0.NgtM ≈ rho_m ./ res_sc0.M .* res_sc0.f rtol=1e-10
     # Method A: NgtM = 2*rho_m/M * f
-    res_sc0a = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
+    res_sc0a = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
     @test res_sc0a.NgtM ≈ 2rho_m ./ res_sc0a.M .* res_sc0a.f rtol=1e-10
 end
 
-@testset "shoreline Method B" begin
+@testset "shoreline" begin
     N, L = 32, 30.0
 
-    # Basic run: shoreline=true (default)
-    rs = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    # Basic run (shoreline)
+    rs = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
     @test all(rs.f .>= 0.0)
     @test all(rs.f .<= 1.0)
     # F_shore decreases with M (more cells claimed at smaller R/lower M)
@@ -540,12 +540,12 @@ end
     @test rs.NgtM ≈ rho_m ./ rs.M .* rs.f rtol=1e-10
 
     # Method A and Method B give different results (different physics)
-    ra = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
+    ra = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
     @test rs.f != ra.f
     @test rs.n != ra.n
 
     # Paired shoreline: shapes correct, f in [0,1], n >= 0
-    rsp = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
+    rsp = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true)
     @test all(rsp.f .>= 0.0)
     @test all(rsp.f .<= 1.0)
     @test all(rsp.n .>= 0.0)
@@ -553,14 +553,14 @@ end
 
     # Multi-z: column consistency
     z_vec = [0.0, 1.0]
-    rsv = compute_frmf(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
-    rs1 = compute_frmf(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
+    rsv = compute_shoreline(N, L, z_vec, cosmo; n_R=8, seed=1, Nreal=1)
+    rs1 = compute_shoreline(N, L, 1.0,   cosmo; n_R=8, seed=1, Nreal=1)
     @test rsv.f[:, 2] ≈ rs1.f
     @test rsv.n[:, 2] ≈ rs1.n
 
     # Higher z → threshold rises → fewer cells claimed → smaller F_shore at fixed R
-    rs_z0 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
-    rs_z1 = compute_frmf(N, L, 1.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rs_z0 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rs_z1 = compute_shoreline(N, L, 1.0, cosmo; n_R=8, seed=1, Nreal=1)
     @test all(rs_z0.f .>= rs_z1.f)
 end
 
@@ -577,27 +577,27 @@ end
     @test st_barrier(5.0) > 1.686
 end
 
-@testset "barrier=:ST" begin
+@testset "STBarrier" begin
     N, L = 32, 30.0
-    rst = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:ST)
+    rst = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=STBarrier())
     # n >= 0 and shapes correct
     @test all(rst.n .>= 0.0)
     @test all(rst.f .>= 0.0)
     @test all(rst.f .<= 1.0)
     @test length(rst.n) == 8
     # ST gives different result from constant barrier (different physics)
-    rs = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    rs = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ConstantBarrier())
     @test rst.f != rs.f
-    # barrier=:ST ignored when shoreline=false (results identical to plain Method A)
-    ra  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false)
-    rat = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, shoreline=false, barrier=:ST)
-    @test ra.f == rat.f
+    # exceedance applies the barrier too: ST differs from the constant barrier.
+    ra  = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rat = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=STBarrier())
+    @test ra.f != rat.f
 end
 
-@testset "barrier=:diffusing" begin
+@testset "DiffusingBarrier" begin
     N, L = 32, 30.0
-    rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
-    rsd = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
+    rs  = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1)
+    rsd = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DiffusingBarrier(0.41))
     # Diffusing barrier gives different results from constant barrier
     @test rs.f != rsd.f
     # f in [0,1], n >= 0, shapes correct
@@ -605,11 +605,11 @@ end
     @test all(rsd.f .<= 1.0)
     @test all(rsd.n .>= 0.0)
     # Deterministic: same seed gives same result
-    rsd2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
+    rsd2 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DiffusingBarrier(0.41))
     @test rsd.f == rsd2.f
     # Paired mode works
-    rsdp = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
-                        barrier=(:diffusing, 0.41))
+    rsdp = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                        barrier=DiffusingBarrier(0.41))
     @test all(rsdp.f .>= 0.0)
     @test all(rsdp.n .>= 0.0)
 end
@@ -783,44 +783,28 @@ end
     @test all(delta_ell .>= 1.686f0)
 end
 
-@testset "barrier=:deformation" begin
+@testset "DeformationBarrier" begin
     N, L = 32, 30.0
     # Basic run: f in [0,1], n >= 0, shapes correct
-    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:deformation)
+    re = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DeformationBarrier())
     @test all(re.f .>= 0.0)
     @test all(re.f .<= 1.0)
     @test all(re.n .>= 0.0)
     @test length(re.n) == 8
     # Deterministic: same seed gives same result
-    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:deformation)
+    re2 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DeformationBarrier())
     @test re.f == re2.f
     # Different from constant-barrier (eigenvalue criterion modifies thresholds)
-    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    rc = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ConstantBarrier())
     @test re.f != rc.f
     # Paired mode works
-    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
-                       barrier=:deformation)
+    rep = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+                       barrier=DeformationBarrier())
     @test all(rep.f .>= 0.0)
     @test all(rep.n .>= 0.0)
 end
 
-@testset "Barrier object API" begin
-    N, L = 32, 30.0
-
-    # Object API gives identical results to symbol API
-    for (sym, obj) in ((:constant,    ConstantBarrier()),
-                       (:ST,          STBarrier()),
-                       (:deformation, DeformationBarrier()))
-        rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=sym)
-        ro  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=obj)
-        @test rs.f == ro.f
-        @test rs.n == ro.n
-    end
-    rs  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=(:diffusing, 0.41))
-    ro  = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DiffusingBarrier(0.41))
-    @test rs.f == ro.f
-
-    # barrier_name returns correct strings
+@testset "barrier_name" begin
     @test barrier_name(ConstantBarrier())      == "constant"
     @test barrier_name(STBarrier())            == "ST"
     @test barrier_name(DiffusingBarrier(0.41)) == "diffusing(D_B=0.41)"
@@ -1044,7 +1028,7 @@ end
     rm(fname)
 end
 
-@testset "Method P1: is_local_max26" begin
+@testset "is_local_max26" begin
     N = 8
     delta_R = zeros(Float32, N, N, N)
     delta_R .= 1.0f0
@@ -1069,7 +1053,7 @@ end
     @test !is_local_max26(delta_R3, 5, 4, 4, N)
 end
 
-@testset "Method P1: bin_halo_catalog" begin
+@testset "bin_halo_catalog" begin
     M_grid = exp10.(range(12.0, 14.0, length=5))   # log-uniform, 5 points
     V = 1000.0
 
@@ -1090,7 +1074,7 @@ end
     @test all(n_oor .== 0.0)
 end
 
-@testset "Method P1: compute_pp" begin
+@testset "compute_pp basics" begin
     N, L = 32, 100.0
 
     # Basic run: n >= 0, shapes correct, deterministic for a fixed seed
@@ -1132,7 +1116,7 @@ end
 @testset "compute_pp: paired realizations" begin
     N, L = 32, 100.0
 
-    # paired=true must average the "+"/anti-field catalogs, matching compute_frmf's
+    # paired=true must average the "+"/anti-field catalogs, matching compute_shoreline's
     # paired convention (Nreal counts *pairs*, not individual field evaluations).
     r_paired = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.5, paired=true)
     @test all(r_paired.n .>= 0.0)
@@ -1260,21 +1244,21 @@ end
     @test mean(tau2) ≈ 5.0 rtol=0.05
 end
 
-@testset "ESPTauBarrier in compute_frmf" begin
+@testset "ESPTauBarrier in compute_shoreline" begin
     N, L = 32, 30.0
-    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
+    re = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
     @test all(re.f .>= 0.0)
     @test all(re.f .<= 1.0)
     @test all(re.n .>= 0.0)
     @test length(re.n) == 8
     # Deterministic: same seed gives same result
-    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
+    re2 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ESPTauBarrier())
     @test re.f == re2.f
     # Different from constant-barrier (shear-dependent threshold modifies the barrier)
-    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    rc = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ConstantBarrier())
     @test re.f != rc.f
     # Paired mode works
-    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+    rep = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
                        barrier=ESPTauBarrier())
     @test all(rep.f .>= 0.0)
     @test all(rep.n .>= 0.0)
@@ -1283,25 +1267,25 @@ end
     @test barrier_name(ESPTauBarrier(1.0)) == "esptau(beta=1.0)"
 end
 
-@testset "ODETableBarrier in compute_frmf (Method E2)" begin
+@testset "ODETableBarrier in compute_shoreline" begin
     N, L = 32, 30.0
-    re = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
+    re = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
     @test all(re.f .>= 0.0)
     @test all(re.f .<= 1.0)
     @test all(re.n .>= 0.0)
     @test length(re.n) == 8
     # Deterministic: same seed gives same result
-    re2 = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
+    re2 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
     @test re.f == re2.f
     # Different from constant-barrier and from Method E's Sandvik barrier (Sec 12.7:
     # the two closed-form thresholds differ by a few percent even where Sandvik is most
     # accurate, so the resulting fields differ)
-    rc = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=:constant)
+    rc = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ConstantBarrier())
     @test re.f != rc.f
-    rd = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DeformationBarrier())
+    rd = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=DeformationBarrier())
     @test re.f != rd.f
     # Paired mode works
-    rep = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
+    rep = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=2, paired=true,
                        barrier=ODETableBarrier())
     @test all(rep.f .>= 0.0)
     @test all(rep.n .>= 0.0)
@@ -1404,17 +1388,17 @@ end
         end
     end
 
-    @testset "compute_frmf: vector-z matches scalar-z for shear barriers (z>0)" begin
-        # Mirrors the "compute_frmf multi-z" test pattern, but for a barrier that needed
+    @testset "compute_shoreline: vector-z matches scalar-z for shear barriers (z>0)" begin
+        # Mirrors the "compute_shoreline multi-z" test pattern, but for a barrier that needed
         # the compute_step!/compute_threshold! split -- makes sure both the amortized
         # (vector z, one compute_step! call shared across z) and non-amortized (scalar z)
         # code paths agree, since they now take different branches internally.
         N, L = 32, 30.0
         z_vec = [0.0, 1.45]
         for barrier_ctor in (DeformationBarrier, ODETableBarrier, ESPTauBarrier)
-            res_vec = compute_frmf(N, L, z_vec, cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
-            res_sc0 = compute_frmf(N, L, 0.0,   cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
-            res_sc1 = compute_frmf(N, L, 1.45,  cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            res_vec = compute_shoreline(N, L, z_vec, cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            res_sc0 = compute_shoreline(N, L, 0.0,   cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
+            res_sc1 = compute_shoreline(N, L, 1.45,  cosmo; n_R=6, seed=3, Nreal=1, barrier=barrier_ctor())
             @test res_vec.f[:, 1] ≈ res_sc0.f
             @test res_vec.f[:, 2] ≈ res_sc1.f
             # And the z=1.45 column must differ from a naive 1/D(z) rescaling of the z=0
@@ -1525,7 +1509,7 @@ end
     @test n_ok / n_wedge > 0.15
 end
 
-@testset "Method P2/P3/P4: compute_pp with barrier kwarg" begin
+@testset "compute_pp with barrier kwarg" begin
     N, L = 32, 100.0
 
     r1 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2)
@@ -1620,8 +1604,8 @@ end
     end
 end
 
-@testset "compute_frmf GPU (to_device=CuArray): barrier state now runs on device" begin
-    # Regression test for the 2026-08-24 fix: compute_frmf previously never forwarded
+@testset "compute_shoreline GPU (to_device=CuArray): barrier state now runs on device" begin
+    # Regression test for the 2026-08-24 fix: compute_shoreline previously never forwarded
     # to_device to the barrier's setup!, so DeformationBarrier/ODETableBarrier/
     # ESPTauBarrier's tensor+reduction always ran on CPU even when to_device=CuArray was
     # passed (unlike compute_pp, which already forwarded it). Verifies the GPU path now
@@ -1640,14 +1624,14 @@ end
     else
         N, L = 32, 30.0
         for barrier_ctor in (ConstantBarrier, ESPTauBarrier, DeformationBarrier, ODETableBarrier)
-            r_cpu = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
-            r_gpu = compute_frmf(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
+            r_cpu = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
+            r_gpu = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
                                   to_device=CuArray)
             @test r_cpu.f ≈ r_gpu.f atol=1e-5
 
             zv = [0.0, 1.45]
-            rv_cpu = compute_frmf(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
-            rv_gpu = compute_frmf(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
+            rv_cpu = compute_shoreline(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor())
+            rv_gpu = compute_shoreline(N, L, zv, cosmo; n_R=8, seed=1, Nreal=1, barrier=barrier_ctor(),
                                    to_device=CuArray)
             @test rv_cpu.f ≈ rv_gpu.f atol=1e-5
         end
@@ -1725,21 +1709,21 @@ end
     @test isinf(shape_delta_coll(1.0, 0.0, eds, gs_eds; delta_hi=100*1.686))
 end
 
-@testset "Method PR (peak-radius): compute_pr" begin
+@testset "compute_pp (peak-radius)" begin
     c = planck2015()
     N, L, z, nR, seed = 48, 40.0, 1.0, 12, 5
 
-    @test_throws ArgumentError compute_pr(N, L, z, c; n_R=nR, Nreal=1, seed=seed,
+    @test_throws ArgumentError compute_pp(N, L, z, c; n_R=nR, Nreal=1, seed=seed,
                                           radius_mode=:nonsense)
 
-    r = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    r = compute_pp(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
     @test r.radius_mode === :rmax                    # the spec's rule is the default
     @test r.M == mass_from_R.(r.R, Ref(c))           # same grid convention as compute_pp
     @test r.n_halos_mean > 0
     @test all(isfinite, r.n) && all(>=(0), r.n)
 
     # Deterministic: same seed and field must reproduce bit-for-bit.
-    r2 = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    r2 = compute_pp(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
     @test r2.n == r.n && r2.n_halos_mean == r.n_halos_mean
 
     # Mass budget. Patches are disjoint (cells are claimed once), so the total claimed mass
@@ -1751,27 +1735,27 @@ end
     # :rmax claims a sphere of the peak's maximal barrier-clearing radius, which is never
     # smaller than the scale it was found at, so it cannot claim less total mass than
     # :current on the same field.
-    rc = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
+    rc = compute_pp(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
                     radius_mode=:current)
     @test rc.radius_mode === :current
     @test sum(r.n .* r.M) >= sum(rc.n .* rc.M) * (1 - 1e-12)
 
     # The barrier stays pluggable, as for compute_pp: PR1 (spherical) must admit at least as
     # many halos as PR4, whose T(u,s) >= 1 can only raise the threshold.
-    r1 = compute_pr(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
+    r1 = compute_pp(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
     @test r1.n_halos_mean >= r.n_halos_mean
 
     # Growth consistency, as for P1-P4: n(M) at z must equal n(M) at z=0 in a cosmology with
     # sigma_8 -> sigma_8*D(z). Catches a stray D(z) anywhere in the new acceptance path.
     D  = growth_factor(z, c)
     c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
-    rz = compute_pr(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    rz = compute_pp(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
     @test rz.n_halos_mean == r.n_halos_mean
     @test rz.n == r.n
 
     # --- sub-grid interpolation of Rmax ---
     @test r.interpolate === true                 # interpolating is the spec's rule, so default
-    rf = compute_pr(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
+    rf = compute_pp(N, L, z, c; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed,
                     interpolate=false)
     @test rf.interpolate === false
     mass(x) = sum(x.n .* x.M)
@@ -1784,40 +1768,42 @@ end
     @test isapprox(log(r.M[end]/r.M[1])/(length(r.M)-1), 3*dlnR; rtol=1e-12)  # grids locked
 
     # Interpolation must not break the growth-consistency invariant either.
-    rzi = compute_pr(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
+    rzi = compute_pp(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)
     @test rzi.n == r.n
 
     # A spherical barrier exercises the scalar-threshold branch of _update_rmax!.
-    r1f = compute_pr(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed,
+    r1f = compute_pp(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed,
                      interpolate=false)
     @test mass(r1) >= mass(r1f) * (1 - 1e-12)
     @test mass(r1) <= mass(r1f) * exp(3*dlnR)
 end
 
-@testset "growth consistency for compute_frmf methods (A, B, D, D+D, E, E2)" begin
-    # Same invariant as the compute_pp/compute_pr testset above: n(M) at redshift z must equal
+@testset "growth consistency across methods" begin
+    # Same invariant as the compute_pp testset above: n(M) at redshift z must equal
     # n(M) at z=0 in a cosmology with sigma_8 -> sigma_8*D(z). The seed fixes the white noise,
     # so the z=0 field is exactly D times the z field and every consistently-scaled barrier
     # reproduces the identical mass function.
     #
-    # This is what caught the 2026-10-17 bug in Methods D and D+D: a barrier evaluated at z=0
-    # and then divided by D(z) is correct only when it is CONSTANT. The ST barrier carries
-    # delta_c inside its bracket, and the diffusing barrier's per-cell scatter must not be
-    # rescaled at all, so both failed here (D by a factor 6.6 in the median, D+D by 3.9)
-    # while agreeing perfectly at z=0.
+    # This is what caught the 2026-10-17 bug in the ST and diffusing barriers: a barrier
+    # evaluated at z=0 and then divided by D(z) is correct only when it is CONSTANT. The ST
+    # barrier carries delta_c inside its bracket, and the diffusing barrier's per-cell scatter
+    # must not be rescaled at all, so both failed here (ST by a factor 6.6 in the median,
+    # diffusing by 3.9) while agreeing perfectly at z=0.
     c  = planck2015(); z = 2.0; D = growth_factor(z, c)
     c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
     N, L, nR, seed = 48, 40.0, 12, 5
 
-    for (tag, kw) in (("A",        (shoreline=false,)),
-                      ("B",        (barrier=ConstantBarrier(),)),
-                      ("D",        (barrier=STBarrier(),)),
-                      ("D+D",      (barrier=DiffusingBarrier(),)),
-                      ("E",        (barrier=DeformationBarrier(1.0),)),
-                      ("E2",       (barrier=ODETableBarrier(1.0),)),
-                      ("E2mod",    (barrier=ODETableBarrier(0.84),)))
-        r1 = compute_frmf(N, L, z,   c;  n_R=nR, Nreal=1, seed=seed, kw...)
-        r2 = compute_frmf(N, L, 0.0, c2; n_R=nR, Nreal=1, seed=seed, kw...)
+    # exceedance with the constant barrier (Press-Schechter factor 2)
+    r1 = compute_exceedance(N, L, z,   c;  n_R=nR, Nreal=1, seed=seed)
+    r2 = compute_exceedance(N, L, 0.0, c2; n_R=nR, Nreal=1, seed=seed)
+    @test vec(r1.f) == vec(r2.f)
+    @test vec(r1.n) == vec(r2.n)
+
+    # shoreline with each barrier
+    for barrier_ctor in (ConstantBarrier, STBarrier, DiffusingBarrier,
+                         DeformationBarrier, ODETableBarrier, () -> ODETableBarrier(0.84))
+        r1 = compute_shoreline(N, L, z,   c;  n_R=nR, Nreal=1, seed=seed, barrier=barrier_ctor())
+        r2 = compute_shoreline(N, L, 0.0, c2; n_R=nR, Nreal=1, seed=seed, barrier=barrier_ctor())
         @test vec(r1.f) == vec(r2.f)      # exceedance/shoreline fractions, bit-for-bit
         @test vec(r1.n) == vec(r2.n)
     end
@@ -1831,8 +1817,8 @@ end
 
     # Sensitivity: a wrong growth scaling must break the match, so the test cannot pass vacuously.
     cbad = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D^2, c.Delta_c)
-    rg = compute_frmf(N, L, z,   c;    n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
-    rb = compute_frmf(N, L, 0.0, cbad; n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
+    rg = compute_shoreline(N, L, z,   c;    n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
+    rb = compute_shoreline(N, L, 0.0, cbad; n_R=nR, Nreal=1, seed=seed, barrier=STBarrier())
     @test vec(rg.n) != vec(rb.n)
 end
 

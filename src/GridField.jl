@@ -742,6 +742,26 @@ function exceedance_fraction(delta_R::AbstractArray, threshold::Float64)
 end
 
 """
+    exceedance_fraction(delta_R, barrier) -> Float64
+
+Fraction of grid cells with δ_R(x) > barrier(x), for a per-cell threshold array.
+"""
+function exceedance_fraction(delta_R::Array{Float32,3}, barrier::Array{Float32,3})
+    n     = length(delta_R)
+    count = 0
+    @tturbo for i in 1:n
+        count += delta_R[i] > barrier[i]
+    end
+    return count / n
+end
+
+# GPU path for per-cell exceedance_fraction.
+function exceedance_fraction(delta_R::AbstractArray, barrier::AbstractArray)
+    return Float64(mapreduce((x, b) -> x > b ? 1 : 0, +, delta_R, barrier; init=0)) /
+           length(delta_R)
+end
+
+"""
     st_barrier(s) -> Float64
 
 Sheth-Tormen moving barrier height at variance s = σ_R².
@@ -812,7 +832,7 @@ end
 
 For each cell i: if delta_R[i] > threshold and shore[i] is false, set shore[i] = true.
 Returns the number of newly claimed cells (first upcrossings at this radius).
-Called in the Method B (shoreline) loop in compute_frmf, processing R from large to small.
+Called in the shoreline loop in compute_shoreline, processing R from large to small.
 """
 function shore_update!(shore::Array{Bool,3}, delta_R::Array{Float32,3}, threshold::Float32)
     count = 0

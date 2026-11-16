@@ -11,27 +11,15 @@ using ..GrowthFactor: delta_c, growth_factor
 using ..GridField: make_k_grid, generate_field, smooth_field_into!,
                    exceedance_fraction, measure_skewness, measure_rms,
                    shore_update!, shore_update_barrier!
-using ..Barrier: AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier,
-                  DeformationBarrier, setup!, reset!, compute_step!, compute_threshold!,
-                  barrier_name
+using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!,
+                  compute_threshold!, barrier_name
 
-export mass_from_R, R_from_mass, compute_frmf, save_frmf_result, load_frmf_result
+export mass_from_R, R_from_mass, compute_exceedance, compute_shoreline,
+       save_frmf_result, load_frmf_result
 
 # CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
 _make_irfft_plan(w::Array{ComplexF32}, N) = plan_irfft(w, N; flags=MEASURE)
 _make_irfft_plan(w::AbstractArray, N)     = plan_irfft(w, N)
-
-# Convert legacy symbol/tuple barrier API to AbstractBarrier objects.
-_resolve_barrier(b::AbstractBarrier) = b
-_resolve_barrier(::Nothing)          = ConstantBarrier()
-_resolve_barrier(s::Symbol) =
-    s === :constant    ? ConstantBarrier()    :
-    s === :ST          ? STBarrier()          :
-    s === :deformation ? DeformationBarrier() :
-    error("unknown barrier symbol :$s")
-_resolve_barrier(t::Tuple) =
-    t[1] === :diffusing ? DiffusingBarrier(Float64(t[2])) :
-    error("unknown barrier tuple $t")
 
 """
     mass_from_R(R, cosmo) -> Float64
@@ -53,21 +41,40 @@ function R_from_mass(M::Float64, cosmo::CosmologyParams)
     return (3M / (4π * rho_bar_m(cosmo)))^(1/3)
 end
 
-"""
-    compute_frmf(N, L, z, cosmo; n_R, seed, Nreal, generator,
-                 paired, fftw_threads, to_device, show_progress, verbose_memory) -> NamedTuple
+# Shared documentation for compute_exceedance / compute_shoreline. Both measure the mass
+# function by counting cells of a top-hat-smoothed density field against a collapse
+# threshold (a `barrier`), then differencing; they differ only in how cells are counted.
+const _MF_DOC = """
+    compute_exceedance(N, L, z, cosmo; kwargs...) -> NamedTuple
+    compute_shoreline(N, L, z, cosmo; kwargs...) -> NamedTuple
 
-FRMF pipeline averaged over Nreal independent realizations (or pairs).
+FRMF mass function, averaged over Nreal independent realizations (or pairs).
 
 Grid: N³ cells, box side L (h⁻¹ Mpc). Fields stored as Float32; physics integrals Float64.
 Smoothing radii: [3×cell_size, L/4] log-uniformly spaced (n_R points).
 Seeds: seed, seed+1, …, seed+Nreal-1.
 
+**The two counting methods**
+
+- `compute_exceedance` — for each R, count the fraction of cells above the barrier and
+  multiply by 2 (the Press-Schechter cloud-in-cloud prescription). Exact for a Gaussian
+  field with a constant barrier; approximate for non-Gaussian fields.
+- `compute_shoreline` — first-upcrossing shoreline (BCEK excursion-set): process R from
+  large to small and claim each cell at most once. No factor of 2; correct for Gaussian
+  and non-Gaussian fields alike.
+
+**Barrier**
+
+`barrier` is an `AbstractBarrier` (default `ConstantBarrier()`), applied uniformly by both
+methods. See `Barrier` for the concrete types: `ConstantBarrier`, `STBarrier`,
+`DiffusingBarrier`, `DeformationBarrier` (Sandvik), `ESPTauBarrier`, `ODETableBarrier`
+(BM96 ODE table).
+
 **Redshift**
 
 `z` may be a scalar `Float64` or an `AbstractVector` of redshifts.  When a vector is
 given the expensive field generation and top-hat smoothing are performed only once; only
-the cheap exceedance-fraction threshold `δ_c(z)` is evaluated per redshift.
+the cheap threshold `δ_c(z)` is evaluated per redshift.
 
 - Scalar z: all returned arrays are 1-D (length n_R) — same as before.
 - Vector z: z-dependent fields (`f`, `n`, `n_std`, `nu`, `dc`) are 2-D matrices
@@ -110,19 +117,6 @@ Realizations always run serially.  Intra-realization parallelism is provided at 
   `using AMDGPU`) for AMD.  Field generation always runs on CPU; the smoothing loop
   (top-hat multiply + irfft + reductions) and, for `DeformationBarrier`/`ODETableBarrier`/
   `ESPTauBarrier`, the six-FFT tensor computation and per-cell reduction all run on GPU.
-- `shoreline`: exceedance method.  `true` (default): Method B — first-upcrossing shoreline
-  (BCEK excursion-set); processes R from large to small; each cell claimed at most once;
-  `n` and `N(>M)` have no PS factor of 2.  `false`: Method A — simple exceedance fraction ×2
-  (Press-Schechter prescription; exact for Gaussian ICs, approximate for PNG).
-- `barrier`: collapse threshold model, only used when `shoreline=true` (silently ignored for
-  Method A).  `:constant` (default): fixed δ_c(z).  `:ST`: Sheth-Tormen moving barrier
-  B_ST(σ_R²)/D(z) — spatially uniform, scale-dependent (Method D-ST).
-  `(:diffusing, D_B)`: per-cell random-walk barrier with diffusion coefficient D_B (default
-  0.41) — Method D-diff; adds ~N³ randn per R step on CPU.
-  `:deformation`: per-cell ellipsoidal collapse threshold from the local deformation tensor
-  eigenvalues (Sandvik et al. 2006 / Maggiore & Riotto 2010) — Method E; adds 6 irffts per
-  R step; runs on GPU when `to_device` is a GPU array constructor (see `to_device` above).
-  Expected to approximate SMT for Gaussian ICs without free parameters.
 
 Returns NamedTuple with fields:
   - `R`, `M`              smoothing radii [h⁻¹ Mpc] and halo masses [h⁻¹ M⊙]
@@ -141,16 +135,40 @@ Returns NamedTuple with fields:
   - `z`                   redshift array (only present when z input is a vector)
   - `k_min`, `k_nyq`      IR and UV k-limits of this box
 """
-function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
-                      n_R::Int=30, seed::Int=42, Nreal::Int=1,
-                      generator=generate_field,
-                      paired::Bool=false,
-                      fftw_threads::Int=1,
-                      to_device=identity,
-                      shoreline::Bool=true,
-                      barrier=:constant,
-                      show_progress::Bool=false,
-                      verbose_memory::Bool=false)
+
+"""
+    compute_exceedance(N, L, z, cosmo; kwargs...) -> NamedTuple
+
+Simple exceedance mass function: fraction of cells above the barrier, ×2 (Press-Schechter).
+See the shared docstring (`compute_shoreline`) for the full keyword and return-field
+specification.
+"""
+function compute_exceedance(N::Int, L::Float64, z, cosmo::CosmologyParams; kwargs...)
+    return _compute_mf(N, L, z, cosmo; method=:exceedance, kwargs...)
+end
+
+"""
+    compute_shoreline(N, L, z, cosmo; kwargs...) -> NamedTuple
+
+First-upcrossing (shoreline) mass function: each cell claimed at most once, R from large to
+small. See the shared docstring for the full keyword and return-field specification.
+"""
+function compute_shoreline(N::Int, L::Float64, z, cosmo::CosmologyParams; kwargs...)
+    return _compute_mf(N, L, z, cosmo; method=:shoreline, kwargs...)
+end
+
+function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
+                     method::Symbol,
+                     n_R::Int=30, seed::Int=42, Nreal::Int=1,
+                     generator=generate_field,
+                     paired::Bool=false,
+                     fftw_threads::Int=1,
+                     to_device=identity,
+                     barrier::AbstractBarrier=ConstantBarrier(),
+                     show_progress::Bool=false,
+                     verbose_memory::Bool=false)
+
+    @assert method in (:exceedance, :shoreline) "method must be :exceedance or :shoreline"
 
     scalar_z = !(z isa AbstractVector)
     z_arr    = scalar_z ? [Float64(z)] : Float64.(z)
@@ -185,21 +203,16 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     delta_R    = similar(k_dev, Float32, N, N, N)
     irfft_plan = _make_irfft_plan(work_hat, N)
 
-    # Resolve barrier (accepts AbstractBarrier objects or legacy symbols/tuples).
     # setup! allocates any scratch arrays the barrier needs; called once per run.
     # to_device is forwarded so DeformationBarrier/ODETableBarrier/ESPTauBarrier's
     # six-FFT tensor computation and per-cell reduction run on-device, matching
-    # compute_pp's existing pattern (previously compute_frmf always allocated barrier
-    # state on CPU regardless of to_device -- a real gap, since that reduction step is
-    # the dominant cost for these barriers: ~2.5x faster tensor computation and ~35x
-    # faster reduction measured on an AMD Radeon 8060S at N=512).
-    resolved_barrier = _resolve_barrier(barrier)
-    setup!(resolved_barrier, N, L, sigma_arr; to_device=to_device)
+    # compute_pp's existing pattern.
+    setup!(barrier, N, L, sigma_arr; to_device=to_device)
 
     mode_str = paired ? "paired" : "unpaired"
     z_str    = scalar_z ? "z=$(z_arr[1])" : "$(n_z) redshifts"
     gpu_str  = to_device === identity ? "cpu" : "gpu"
-    meth_str = shoreline ? "shoreline/" * barrier_name(resolved_barrier) : "exceedance"
+    meth_str = method === :shoreline ? "shoreline/" * barrier_name(barrier) : "exceedance/" * barrier_name(barrier)
     println("  Running FRMF: N=$N, L=$L h⁻¹Mpc, Nreal=$Nreal ($mode_str), $z_str, method=$meth_str, jl_threads=$(Threads.nthreads()), fftw=$fftw_threads, device=$gpu_str")
 
     # Per-realization storage. f_per is 3-D: (Nreal, n_R, n_z).
@@ -210,12 +223,37 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
 
     prog = show_progress ? Progress(Nreal; desc="  Realizations: ", barlen=30) : nothing
 
+    # Exceedance fractions at one smoothing radius R_arr[i], for every redshift. Returns a
+    # length-n_z vector. Mirrors the shoreline threshold dispatch: ConstantBarrier is the
+    # only homogeneous barrier and is evaluated at δ_c(z) directly (the PS prescription);
+    # every other barrier goes through compute_step!/compute_threshold!.
+    function _exceedance_row(i, field, norm)
+        out = zeros(Float64, n_z)
+        thr = compute_step!(barrier, field, k_dev, norm, i, sigma_arr, R_arr[i])
+        for j in 1:n_z
+            if thr isa Float32
+                out[j] = exceedance_fraction(delta_R, delta_c(z_arr[j], cosmo))
+            elseif thr === nothing
+                thr_z = compute_threshold!(barrier, i, sigma_arr, R_arr[i],
+                                           growth_factor(z_arr[j], cosmo))
+                if thr_z isa Real
+                    out[j] = exceedance_fraction(delta_R, Float64(thr_z))
+                else
+                    out[j] = exceedance_fraction(delta_R, thr_z)
+                end
+            else
+                error("barrier compute_step! returned unsupported type $(typeof(thr))")
+            end
+        end
+        return out
+    end
+
     function run_realization(r)
         # Generator always runs on CPU; upload to device (identity = no-op on CPU).
         dh_cpu, norm, _ = generator(N, L, A, cosmo; seed = seed + r - 1)
         dh = to_device(dh_cpu)
 
-        if shoreline
+        if method === :shoreline
             # Shoreline first-upcrossing: R large → small. Barrier type determines
             # the threshold per step via compute_step!. GPU: irfft on device; delta_R
             # downloaded to CPU for shore_update. `field`/`k_dev` are passed directly
@@ -232,13 +270,13 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 s3_out = zeros(Float64, n_R)
                 cumul  = zeros(Int, n_z)
                 ntot   = N^3
-                reset!(resolved_barrier, r, seed)
+                reset!(barrier, r, seed)
                 for i in n_R:-1:1
                     smooth_field_into!(delta_R, work_hat, field, k_dev, R_arr[i], N, norm, irfft_plan)
                     σ_out[i]  = measure_rms(delta_R)
                     s3_out[i] = measure_skewness(delta_R)
                     dR_cpu = delta_R isa Array{Float32,3} ? delta_R : Array(delta_R)
-                    thr = compute_step!(resolved_barrier, field, k_dev, norm,
+                    thr = compute_step!(barrier, field, k_dev, norm,
                                         i, sigma_arr, R_arr[i])
                     for j in 1:n_z
                         if thr === nothing
@@ -246,7 +284,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                             # Dz must be folded into the reduction itself, not applied as
                             # a uniform post-hoc divisor -- see AbstractBarrier's docstring.
                             Dz = growth_factor(z_arr[j], cosmo)
-                            thr_z = compute_threshold!(resolved_barrier, i, sigma_arr, R_arr[i], Dz)
+                            thr_z = compute_threshold!(barrier, i, sigma_arr, R_arr[i], Dz)
                             if thr_z isa Real
                                 # spatially uniform but z-dependent (STBarrier): Dz is already
                                 # inside the value, so no further 1/D(z) scaling here
@@ -287,7 +325,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
             end
 
         else
-            # Method A: simple exceedance fraction (ps_factor=2 applied at output stage).
+            # Exceedance: fraction of cells above the barrier, ×2 applied at output stage.
             if paired
                 f_p  = zeros(Float64, n_R, n_z)
                 s3_p = zeros(Float64, n_R)
@@ -296,9 +334,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                     s3_p[i] = measure_skewness(delta_R)
                     σ_p[i]  = measure_rms(delta_R)
-                    for j in 1:n_z
-                        f_p[i, j] = exceedance_fraction(delta_R, dc_arr[j])
-                    end
+                    f_p[i, :] .= _exceedance_row(i, dh, norm)
                 end
                 dh = nothing
                 dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
@@ -306,8 +342,9 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 for (i, R) in enumerate(R_arr)
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                     s3_m = measure_skewness(delta_R)
+                    f_m = _exceedance_row(i, dh, norm)
                     for j in 1:n_z
-                        f_per[r, i, j] = (f_p[i, j] + exceedance_fraction(delta_R, dc_arr[j])) / 2
+                        f_per[r, i, j] = (f_p[i, j] + f_m[j]) / 2
                     end
                     sigma_meas_per[r, i] = σ_p[i]       # σ is even under δ → −δ
                     s3_per[r, i]         = (s3_p[i] + s3_m) / 2
@@ -315,9 +352,7 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
             else
                 for (i, R) in enumerate(R_arr)
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
-                    for j in 1:n_z
-                        f_per[r, i, j] = exceedance_fraction(delta_R, dc_arr[j])
-                    end
+                    f_per[r, i, :] .= _exceedance_row(i, dh, norm)
                     sigma_meas_per[r, i] = measure_rms(delta_R)
                     s3_per[r, i]         = measure_skewness(delta_R)
                 end
@@ -340,11 +375,11 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
         zeros(Float64, n_R)
 
     # n(M,z) = -ps_factor * ρ̄_m/M × ∂f/∂ln M via central differences. n_per: (Nreal, n_R, n_z).
-    # ps_factor=1 for shoreline (Method B: no cloud-in-cloud correction needed);
-    # ps_factor=2 for exceedance (Method A: PS factor of 2).
+    # ps_factor=1 for shoreline (no cloud-in-cloud correction needed);
+    # ps_factor=2 for exceedance (Press-Schechter factor of 2).
     lnM       = log.(M_arr)
     rho_m     = rho_bar_m(cosmo)
-    ps_factor = shoreline ? 1.0 : 2.0
+    ps_factor = method === :shoreline ? 1.0 : 2.0
     n_per = zeros(Float64, Nreal, n_R, n_z)
     for r in 1:Nreal, j in 1:n_z
         for i in 2:n_R-1
@@ -400,18 +435,18 @@ function compute_frmf(N::Int, L::Float64, z, cosmo::CosmologyParams;
 end
 
 # A, k_min, k_nyq are the only fields that are always scalar (box/cosmology properties,
-# not z-dependent); every other field of the compute_frmf NamedTuple is an array (1-D for
-# scalar z, 1-D or 2-D for vector z -- see compute_frmf's docstring). Scalars are stored as
+# not z-dependent); every other field of the result NamedTuple is an array (1-D for
+# scalar z, 1-D or 2-D for vector z -- see the shared docstring). Scalars are stored as
 # HDF5 attributes, everything else as datasets, so save/load round-trips without ambiguity.
 const _FRMF_SCALAR_FIELDS = (:A, :k_min, :k_nyq)
 
 """
     save_frmf_result(dest, result::NamedTuple)
 
-Write the full NamedTuple returned by `compute_frmf` to HDF5, one dataset per field
-(scalar fields as attributes). `dest` is either a file path (creates/overwrites the file)
-or an already-open `HDF5.File`/`HDF5.Group` (e.g. from `create_group`, to store several
-results side by side in one file).
+Write the full NamedTuple returned by `compute_exceedance`/`compute_shoreline` to HDF5,
+one dataset per field (scalar fields as attributes). `dest` is either a file path
+(creates/overwrites the file) or an already-open `HDF5.File`/`HDF5.Group` (e.g. from
+`create_group`, to store several results side by side in one file).
 """
 function save_frmf_result(dest::Union{File,Group}, result::NamedTuple)
     for k in keys(result)
