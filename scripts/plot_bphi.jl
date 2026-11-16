@@ -40,6 +40,61 @@ M  = read(h["M"]); ZS = read(h["z"])
 const DLN = HDF5.attributes(h)["dln_sigma8"][]
 get_b(ic, m, iz) = haskey(h, "$(ic)/$(m)/z$(iz)") ? read(h["$(ic)/$(m)/z$(iz)"]) : nothing
 ref(iz) = read(h["nu2m1/z$(iz)"])
+
+# Load simulation data
+const SIMDIR = joinpath(DIR, "sim")
+const SIM_VARIANTS = ["m1e4", "p1e4"]
+const SIM_DLN = 0.05  # delta ln sigma_8 for simulation ladder
+
+function load_sim_data(variant::String)
+    # Load the two sigma_8 variants for this PNG model
+    fm = joinpath(SIMDIR, "sim_baldi_tab_fnl_tanh_$(variant)_s8M050.h5")
+    fp = joinpath(SIMDIR, "sim_baldi_tab_fnl_tanh_$(variant)_s8P050.h5")
+    (isfile(fm) && isfile(fp)) || return nothing
+    
+    # Read low and high sigma_8 data
+    M_m, z_m, n_m, counts_m, seeds_m = h5open(fm, "r") do h
+        read(h["M"]), read(h["z"]), read(h["n_sim"]), read(h["counts_sim"]), read(h["seeds"])
+    end
+    M_p, z_p, n_p, counts_p, seeds_p = h5open(fp, "r") do h
+        read(h["M"]), read(h["z"]), read(h["n_sim"]), read(h["counts_sim"]), read(h["seeds"])
+    end
+    
+    # Match seeds between the two files
+    common_seeds = intersect(seeds_m, seeds_p)
+    isempty(common_seeds) && return nothing
+    
+    im = [findfirst(==(s), seeds_m) for s in common_seeds]
+    ip = [findfirst(==(s), seeds_p) for s in common_seeds]
+    
+    nz, nM = length(z_m), length(M_m)
+    b_sim = fill(NaN, nz, nM)
+    bstd_sim = fill(NaN, nz, nM)
+    
+    MINC = 50  # minimum halo count per bin
+    for iz in 1:nz, iM in 1:nM
+        vals = Float64[]
+        for (a, c) in zip(im, ip)
+            (counts_m[a, iz, iM] >= MINC && counts_p[c, iz, iM] >= MINC) || continue
+            (n_m[a, iz, iM] > 0 && n_p[c, iz, iM] > 0) || continue
+            push!(vals, (log(n_p[c, iz, iM]) - log(n_m[a, iz, iM])) / (2 * SIM_DLN))
+        end
+        isempty(vals) && continue
+        b_sim[iz, iM] = mean(vals)
+        length(vals) > 1 && (bstd_sim[iz, iM] = std(vals) / sqrt(length(vals)))
+    end
+    
+    return (M=M_m, z=z_m, b=b_sim, bstd=bstd_sim)
+end
+
+const SIM_DATA = Dict{String,Any}()
+for v in SIM_VARIANTS
+    d = load_sim_data(v)
+    if d !== nothing
+        SIM_DATA[v] = d
+    end
+end
+println("Loaded simulation data for variants: ", join(keys(SIM_DATA), ", "))
 # Symmetric y-limits from the plotted data only, so one noisy bin cannot flatten the figure.
 function ylim_from(vals)
     v = filter(isfinite, vals); isempty(v) && return nothing
@@ -66,6 +121,34 @@ function panelgrid(fname, valfn, ylab, title_extra; zeroline=false, withref=true
         for (m, v) in curves
             append!(pool, v)
             ax.plot(M, v, style(m), color=COL[m], lw=1.7, marker="o", ms=3, label=LABEL[m])
+        end
+        # Add simulation data if available for this IC
+        if haskey(SIM_DATA, ic)
+            sim = SIM_DATA[ic]
+            # Match to the nearest simulated snapshot (FRMF z-grid and the simulation
+            # snapshot redshifts agree to ~0.004, e.g. z=5: 4.99898 vs 4.9956)
+            sim_iz = argmin(abs.(ZS[iz] .- sim.z))
+            if abs(sim.z[sim_iz] - ZS[iz]) < 0.02
+                # Find bins with valid simulation data
+                valid = [i for i in eachindex(sim.M) if isfinite(sim.b[sim_iz, i])]
+                if !isempty(valid)
+                    b_vals = sim.b[sim_iz, valid]
+                    b_errs = sim.bstd[sim_iz, valid]
+                    # Replace NaN errors with 0 for plotting
+                    b_errs = [isfinite(e) ? e : 0.0 for e in b_errs]
+                    
+                    # For residual plot, subtract reference
+                    if !withref
+                        b_vals = b_vals .- ref(iz)[valid]
+                    end
+                    
+                    append!(pool, b_vals)
+                    ax.errorbar(sim.M[valid], b_vals, yerr=b_errs, fmt="s", 
+                               color="black", markersize=6, markerfacecolor="white",
+                               markeredgewidth=1.5, capsize=3, lw=1.2, 
+                               label="Simulation ($(length(valid)) bins)", zorder=10)
+                end
+            end
         end
         yl = ylim_from(pool); yl === nothing || ax.set_ylim(yl...)
         isempty(shown) || ax.set_xlim(0.7 * M[minimum(shown)], 1.4 * M[maximum(shown)])
