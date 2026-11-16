@@ -5,9 +5,9 @@
 #   stahl_tab_gaussian            Gaussian
 #   stahl_tab_fnl_step_m600       make_fnl_step(-600.0), the Stahl et al. 2404.03244 step model
 #
-# Why a new script rather than reusing scripts/make_ics.jl: that file records how the EXISTING
-# Stahl simulations were made and is referenced from CLAUDE.md, and it has the flaw this script
-# exists to avoid.
+# Why a new script rather than reusing the original IC generator: that file records how the
+# EXISTING Stahl simulations were made and is referenced from CLAUDE.md, and it has the flaw
+# this script exists to avoid.
 #
 # The flaw, and the fix
 # ---------------------
@@ -69,7 +69,7 @@ A      = normalize_amplitude(cosmo)
 # generate_field multiplied in, so the output is raw unit-variance white noise and the FRMF
 # amplitude cancels completely (asserted below); for the NG variant a residual mismatch s only
 # rescales the effective f_NL by 1/s, <0.5%. What matters is that Ginnungagap and the later FRMF
-# comparison runs agree on sigma_8; exploration/verify_ic_density.jl measures it from
+# comparison runs agree on sigma_8; scripts/verify_ic_density.jl measures it from
 # Ginnungagap's own density field, so it is settled by measurement, not assumption.
 sigma8_table_implied = let
     g = growth_factor(0.0, cosmo) / growth_factor(99.0, cosmo)

@@ -6,8 +6,8 @@
 # the grid went back to 512 and the realization count doubled (4 -> 8) to buy back precision
 # through averaging instead of resolution.
 #
-# Why a new script rather than editing make_ics.jl: that file is the record of how the
-# EXISTING simulations were made (BBKS, N=512, paired) and is referenced from CLAUDE.md.
+# Why a new script rather than editing the original IC generator: that file is the record of
+# how the EXISTING (BBKS, N=512, paired) simulations were made, and is referenced from CLAUDE.md.
 #
 # What changed, and why this re-run exists
 # ----------------------------------------
@@ -23,7 +23,7 @@
 # Usage (from repo root):
 #   JULIA_NUM_THREADS=8 julia --project=. scripts/make_ics_baldi_tab.jl [output_dir]
 # Override the configuration without editing the file:
-#   FRMF_IC_N=768 FRMF_IC_NSEED=4 julia --project=. scripts/make_ics_baldi_tab.jl
+#   FRMF_IC_N=512 FRMF_IC_NSEED=8 julia --project=. scripts/make_ics_baldi_tab.jl
 #
 # Ginnungagap .ini per file: [Grid] dim1D = <N>, [Cosmology] boxsizeInMpch = 100,
 # [WhiteNoiseReader] prefix = <file>. See the normalization note printed at run time.
@@ -58,7 +58,7 @@ A      = normalize_amplitude(cosmo)
 # residual amplitude mismatch s only rescales the effective f_NL by 1/s, i.e. <0.5% here.
 #
 # What DOES matter is that Ginnungagap and the later FRMF comparison runs agree on sigma_8.
-# The companion script exploration/verify_ic_density.jl measures it directly from
+# The companion script scripts/verify_ic_density.jl measures it directly from
 # Ginnungagap's density field, so this is settled by measurement rather than assumption.
 sigma8_table_implied = let
     g = growth_factor(0.0, cosmo) / growth_factor(99.0, cosmo)

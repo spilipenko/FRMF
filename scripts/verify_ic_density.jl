@@ -1,4 +1,4 @@
-# exploration/verify_ic_density.jl
+# scripts/verify_ic_density.jl
 # Verify Ginnungagap's IC density field against what FRMF intended, for the tabulated-P(k)
 # Baldi re-run (scripts/make_ics_baldi_tab.jl).
 #
@@ -12,12 +12,12 @@
 # normalization that sigma_8 ambiguity hinges on.
 #
 # Usage:
-#   julia --project=. exploration/verify_ic_density.jl <density_file> <variant> <seed> [dataset]
+#   julia --project=. scripts/verify_ic_density.jl <density_file> <variant> <seed> [dataset]
 #     variant : gaussian | p1e4 | m1e4
 #     dataset : HDF5 dataset name (auto-detected if omitted); for a raw Float32 binary cube
 #               pass "raw" (or "raw64" for Float64).
 # Example:
-#   julia --project=. exploration/verify_ic_density.jl ic_delta_s1.h5 gaussian 1
+#   julia --project=. scripts/verify_ic_density.jl ic_delta_s1.h5 gaussian 1
 
 using Printf, Statistics, HDF5
 using FFTW: rfft, irfft

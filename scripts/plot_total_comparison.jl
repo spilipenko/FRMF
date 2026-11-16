@@ -7,7 +7,7 @@
 #   bottom   n(M) / n_simulation
 # z1 = 5 for Baldi, 3 for Stahl (at L=500 the z=5 snapshot has no halos inside the mass grid).
 #
-# FRMF methods: A, B, D, D+D, E, E2, E2(0.84)      P* methods: PR1, PR2, PR3, PR4
+# FRMF methods: A, B, D, D+D, E, E2, E2(0.84)      P* methods: PR1, PR2, PR3, PR4, PR4(0.95), PINOCCHIO
 #
 # Usage: julia --project=. scripts/plot_total_comparison.jl [outdir]
 
