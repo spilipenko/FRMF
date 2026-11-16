@@ -1,19 +1,19 @@
 # scripts/total_comparison.jl
 # All FRMF methods against all current simulation sets, on a single consistent footing.
 #
-# Methods (12). The first seven go through compute_frmf, which takes a VECTOR of redshifts and
-# so covers every z of a set in one pass (the expensive per-scale tensor is computed once per
-# realization and reused across z). The last five are catalogue methods and need one pass per z.
+# Methods (11). The first seven go through compute_shoreline (or compute_exceedance for A),
+# which take a VECTOR of redshifts and so cover every z of a set in one pass (the expensive
+# per-scale tensor is computed once per realization and reused across z). The last four are
+# catalogue methods (compute_pp, peak-radius) and need one pass per z.
 #
-#   A        exceedance,  constant barrier          compute_frmf(shoreline=false)
+#   A        exceedance,  constant barrier          compute_exceedance()
 #   B        shoreline,   constant barrier          ConstantBarrier()
 #   D        shoreline,   ST moving barrier         STBarrier()
 #   DD       shoreline,   diffusing barrier         DiffusingBarrier()        (D_B = 0.41)
 #   E        shoreline,   Sandvik deformation       DeformationBarrier(1.0)
 #   E2       shoreline,   BM96 ODE table            ODETableBarrier(1.0)
 #   E2mod    shoreline,   BM96 ODE table rescaled   ODETableBarrier(0.84)
-#   P1       peak-patch,  constant barrier          compute_pp
-#   PR1..PR4 peak-radius, constant/ESPtau/Sandvik/ODE-table   compute_pr (Rmax interpolated)
+#   PR1..PR4 peak-radius, constant/ESPtau/Sandvik/ODE-table   compute_pp (Rmax interpolated)
 #
 # Simulation sets. Each FRMF run matches its set's geometry, seeds and IC model exactly, so the
 # comparison is against the field the simulation actually evolved:
@@ -88,26 +88,25 @@ end
 
 # --- methods -------------------------------------------------------------------------------
 const FRMF_METHODS = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_METHODS  = ["P1", "PR1", "PR2", "PR3", "PR4"]
+const CAT_METHODS  = ["PR1", "PR2", "PR3", "PR4"]
 const METHODS = vcat(FRMF_METHODS, CAT_METHODS)
 isfrmf(m) = m in FRMF_METHODS
 
 function run_frmf(m, S, gen)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
-    m == "A"     && return compute_frmf(N_GRID, S.L, S.z, cosmo; shoreline=false, kw...)
-    m == "B"     && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=ConstantBarrier(), kw...)
-    m == "D"     && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=STBarrier(), kw...)
-    m == "DD"    && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=DiffusingBarrier(), kw...)
-    m == "E"     && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=DeformationBarrier(1.0), kw...)
-    m == "E2"    && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(1.0), kw...)
-    m == "E2mod" && return compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(0.84), kw...)
+    m == "A"     && return compute_exceedance(N_GRID, S.L, S.z, cosmo; kw...)
+    m == "B"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ConstantBarrier(), kw...)
+    m == "D"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=STBarrier(), kw...)
+    m == "DD"    && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=DiffusingBarrier(), kw...)
+    m == "E"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=DeformationBarrier(1.0), kw...)
+    m == "E2"    && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(1.0), kw...)
+    m == "E2mod" && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(0.84), kw...)
     error("unknown frmf method $m")
 end
 
 function run_cat(m, S, gen, z)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
-    m == "P1"  && return compute_pp(N_GRID, S.L, z, cosmo; barrier=ConstantBarrier(), kw...)
-    pr(b) = compute_pr(N_GRID, S.L, z, cosmo; barrier=b, radius_mode=:rmax, interpolate=true, kw...)
+    pr(b) = compute_pp(N_GRID, S.L, z, cosmo; barrier=b, radius_mode=:rmax, interpolate=true, kw...)
     m == "PR1" && return pr(ConstantBarrier())
     m == "PR2" && return pr(ESPTauBarrier())
     m == "PR3" && return pr(DeformationBarrier(1.0))

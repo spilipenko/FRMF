@@ -7,7 +7,7 @@
 #   bottom   n(M) / n_simulation
 # z1 = 5 for Baldi, 3 for Stahl (at L=500 the z=5 snapshot has no halos inside the mass grid).
 #
-# FRMF methods: A, B, D, D+D, E, E2, E2(0.84)      P* methods: P1, PR1, PR2, PR3, PR4
+# FRMF methods: A, B, D, D+D, E, E2, E2(0.84)      P* methods: PR1, PR2, PR3, PR4
 #
 # Usage: julia --project=. scripts/plot_total_comparison.jl [outdir]
 
@@ -22,7 +22,7 @@ outdir = length(ARGS) >= 1 ? ARGS[1] : T
 mkpath(outdir)
 
 const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095", "PIN"]
+const CAT_M  = ["PR1", "PR2", "PR3", "PR4", "PR4f095", "PIN"]
 # PINOCCHIO V5.1 on the same tabulated ICs, same seeds, binned on the same grid -- the
 # "other method" reference. Baldi only: it was not run for the Stahl box.
 const PINF = joinpath(@__DIR__, "..", "results", "comparison", "total", "pin_mf_tab.h5")
@@ -41,11 +41,11 @@ const A_NORM = normalize_amplitude(COSMO)
 const LABEL  = Dict("PR4f095"=>"PR4 (\$f_c\$=0.95)",
                     "A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
                     "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)", "E2"=>"E2 (ODE table)",
-                    "E2mod"=>"E2 (0.84)", "P1"=>"P1", "PR1"=>"PR1", "PR2"=>"PR2",
+                    "E2mod"=>"E2 (0.84)", "PR1"=>"PR1", "PR2"=>"PR2",
                     "PR3"=>"PR3", "PR4"=>"PR4", "PIN"=>"PINOCCHIO")
 const COL = Dict("A"=>"#7f7f7f", "B"=>"#1f77b4", "D"=>"#2a7f3f", "DD"=>"#8c564b",
                  "E"=>"#e08214", "E2"=>"#c2381f", "E2mod"=>"#d98cb3",
-                 "P1"=>"#7f7f7f", "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
+                 "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
                  "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e", "PIN"=>"#17a2b8")
 
 # (set, ic, simulation file, pretty title)

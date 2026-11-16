@@ -17,7 +17,7 @@ const DLN   = 0.05
 const MINC  = parse(Int, get(ENV, "FRMF_BP_SIMMINC", "50"))   # halos per bin, per side
 const VARIANTS = isempty(ARGS) ? ["m1e4", "p1e4"] : ARGS
 const FRMF_M  = ["A","B","D","DD","E","E2","E2mod"]
-const CAT_M   = ["P1","PR1","PR2","PR3","PR4","PR4f095"]
+const CAT_M   = ["PR1","PR2","PR3","PR4","PR4f095"]
 const METHODS = vcat(FRMF_M, CAT_M)
 
 simfile(v, s) = joinpath(SIM, "sim_baldi_tab_fnl_tanh_$(v)_$(s).h5")

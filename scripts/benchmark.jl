@@ -1,5 +1,5 @@
 # scripts/benchmark.jl
-# Time compute_frmf at N = 512, 1024, 2048 (1 realization, unpaired, z=0).
+# Time compute_shoreline at N = 512, 1024, 2048 (1 realization, unpaired, z=0).
 # Reports wall time and memory (GC live bytes + peak RSS) for each grid size.
 #
 # Usage (from repo root):
@@ -31,7 +31,7 @@ println()
 # Warmup: trigger JIT on a tiny grid.
 print("Warmup (N=32) ... ")
 flush(stdout)
-compute_frmf(32, 30.0, 0.0, cosmo; Nreal=1, n_R=5, fftw_threads=FFTW_THREADS)
+compute_shoreline(32, 30.0, 0.0, cosmo; Nreal=1, n_R=5, fftw_threads=FFTW_THREADS)
 GC.gc()
 println("done")
 println()
@@ -44,7 +44,7 @@ for N in [512, 1024, 2048]
     L = 100.0
     flush(stdout)
     GC.gc()
-    t = @elapsed compute_frmf(N, L, 0.0, cosmo; Nreal=1, fftw_threads=FFTW_THREADS)
+    t = @elapsed compute_shoreline(N, L, 0.0, cosmo; Nreal=1, fftw_threads=FFTW_THREADS)
     GC.gc()
     live_mib = round(Base.gc_live_bytes() / 1024^2, digits=0)
     rss_mib  = round(Sys.maxrss()         / 1024^2, digits=0)

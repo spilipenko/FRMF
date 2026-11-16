@@ -67,7 +67,7 @@ function flush_results()
 end
 
 for itp in INTERP, nr in NRS, (iz, z) in enumerate(ZS)
-    t = @elapsed r = compute_pr(N_RUN, L_RUN, z, cosmo; n_R=nr,
+    t = @elapsed r = compute_pp(N_RUN, L_RUN, z, cosmo; n_R=nr,
                                 barrier=ODETableBarrier(1.0), radius_mode=:rmax,
                                 interpolate=itp, Nreal=1, seed=SEED, generator=cached,
                                 fftw_threads=8, to_device=to_dev)

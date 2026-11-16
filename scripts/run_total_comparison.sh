@@ -32,7 +32,7 @@ units=$(julia --project=. scripts/total_comparison.jl --status 2>/dev/null \
 units=$(julia --project=. scripts/total_comparison.jl --status 2>/dev/null \
         | awk '/^  todo /{split($2,a,"/"); z=$3; sub("z","",z); print a[1]":"a[2]":"a[3]":"z}')
 
-order_key() { case "$1" in *:A:*|*:B:*|*:D:*|*:DD:*|*:P1:*|*:PR1:*|*:PR2:*) echo 0;; *) echo 1;; esac; }
+order_key() { case "$1" in *:A:*|*:B:*|*:D:*|*:DD:*|*:PR1:*|*:PR2:*) echo 0;; *) echo 1;; esac; }
 cheap=""; dear=""
 for u in $units; do
   if [ "$(order_key "$u")" = "0" ]; then cheap="$cheap $u"; else dear="$dear $u"; fi

@@ -1,5 +1,5 @@
 # scripts/benchmark_pipeline.jl
-# Wall-time breakdown of the compute_frmf pipeline: each step timed individually.
+# Wall-time breakdown of the compute_shoreline pipeline: each step timed individually.
 # Usage: julia --project=. scripts/benchmark_pipeline.jl
 #
 # Edit the constants below to match your target workload.

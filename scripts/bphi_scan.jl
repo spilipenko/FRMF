@@ -8,7 +8,7 @@
 # Why this discriminates our barriers. That paper's central claim (their Sec. 3.1, Eq. 3.10) is
 # that the consistency relation holds if and only if the collapse barrier carries no EXPLICIT
 # sigma_8 dependence. Sorting our methods on that criterion:
-#   should satisfy : B, P1, PR1 (constant barrier); E, PR3 (Sandvik); E2, PR4, PR4(0.95)
+#   should satisfy : B, PR1 (constant barrier); E, PR3 (Sandvik); E2, PR4, PR4(0.95)
 #                    (ODE table) -- these depend on the density and tidal shear only
 #   should violate : D (B_ST depends on sigma_R), D+D (scatter ~ sqrt(D_B) sigma_R),
 #                    PR2 (ESP-tau: B = delta_c + beta~ sigma_0 tau)
@@ -46,7 +46,7 @@ const ZS      = [4.99898, 2.99992, 1.49935, 0.0]
 const ICS     = ["gaussian", "p1e4", "m1e4"]
 
 const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
+const CAT_M  = ["PR1", "PR2", "PR3", "PR4", "PR4f095"]
 isfrmf(m) = m in FRMF_M
 
 # main ladder: +-0.05 for every variant and method.
@@ -92,19 +92,18 @@ function run_unit(ic, d, m, iz)
     kw = (n_R=N_R, Nreal=NREAL, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     @printf("unit %s dln=%+.2f (sigma8=%.5f) %s iz=%d\n", ic, d, cosmo.sigma8, m, iz); flush(stdout)
     t = @elapsed r = if m == "A"
-        compute_frmf(N_GRID, L_BOX, ZS, cosmo; shoreline=false, kw...)
-    elseif m == "B";     compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=ConstantBarrier(), kw...)
-    elseif m == "D";     compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=STBarrier(), kw...)
-    elseif m == "DD";    compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=DiffusingBarrier(), kw...)
-    elseif m == "E";     compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=DeformationBarrier(1.0), kw...)
-    elseif m == "E2";    compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(1.0), kw...)
-    elseif m == "E2mod"; compute_frmf(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(0.84), kw...)
-    elseif m == "P1";    compute_pp(N_GRID, L_BOX, ZS[iz], cosmo; barrier=ConstantBarrier(), kw...)
+        compute_exceedance(N_GRID, L_BOX, ZS, cosmo; kw...)
+    elseif m == "B";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ConstantBarrier(), kw...)
+    elseif m == "D";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=STBarrier(), kw...)
+    elseif m == "DD";    compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=DiffusingBarrier(), kw...)
+    elseif m == "E";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=DeformationBarrier(1.0), kw...)
+    elseif m == "E2";    compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(1.0), kw...)
+    elseif m == "E2mod"; compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(0.84), kw...)
     else
         b = m == "PR1" ? ConstantBarrier() : m == "PR2" ? ESPTauBarrier() :
             m == "PR3" ? DeformationBarrier(1.0) : m == "PR4" ? ODETableBarrier(1.0) :
                          ODETableBarrier(0.95)
-        compute_pr(N_GRID, L_BOX, ZS[iz], cosmo; barrier=b, radius_mode=:rmax,
+        compute_pp(N_GRID, L_BOX, ZS[iz], cosmo; barrier=b, radius_mode=:rmax,
                    interpolate=true, kw...)
     end
     nmat = isfrmf(m) ? r.n : reshape(r.n, :, 1)

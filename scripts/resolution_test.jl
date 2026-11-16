@@ -1,5 +1,5 @@
 # scripts/resolution_test.jl
-# Resolution check for the peak-patch family: run P1 and PR4 on the same Gaussian field setup at
+# Resolution check for the peak-patch family: run PR4 on the same Gaussian field setup at
 # N=256 and N=512, same box L=100, and compare the mass functions at z=5 and z=0.
 #
 # Each resolution keeps its OWN mass grid. The grid is tied to N through R_min = 3L/N, so N=256
@@ -39,7 +39,7 @@ const N_R   = 30
 const ZS    = [4.99898, 0.0]
 const NS    = [256, 512]
 const CFGS  = [(256,"seeded"), (256,"matched"), (512,"ref")]
-const METHODS = ["P1", "PR4"]
+const METHODS = ["PR4"]
 
 cosmo = with_pk_table(planck2015(),
             load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
@@ -66,14 +66,9 @@ function run_all()
         end
         cached = (a,b,c,d; seed=0, anti=false) -> (dh, nf, nothing)
         for mt in METHODS, (iz,z) in enumerate(ZS)
-            t = @elapsed r = if mt == "P1"
-                compute_pp(N, L_RUN, z, cosmo; n_R=N_R, barrier=ConstantBarrier(),
-                           Nreal=1, seed=SEED, generator=cached, fftw_threads=8)
-            else
-                compute_pr(N, L_RUN, z, cosmo; n_R=N_R, barrier=ODETableBarrier(1.0),
-                           radius_mode=:rmax, Nreal=1, seed=SEED, generator=cached,
-                           fftw_threads=8)
-            end
+            t = @elapsed r = compute_pp(N, L_RUN, z, cosmo; n_R=N_R, barrier=ODETableBarrier(1.0),
+                                        radius_mode=:rmax, Nreal=1, seed=SEED, generator=cached,
+                                        fftw_threads=8)
             n_out[(N,cfg,mt,iz)] = r.n; h_out[(N,cfg,mt,iz)] = r.n_halos_mean
             M_out[N] = r.M
             @printf("  N=%-4d %-8s %-4s z=%.3f  %5.0f s  halos=%-7.0f M_min=%.3e\n",

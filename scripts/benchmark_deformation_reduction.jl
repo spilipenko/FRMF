@@ -2,13 +2,13 @@
 # One-off diagnostic: isolates the cost of (a) the six-FFT Psi_ij tensor computation vs
 # (b) the per-cell eigenvalue+polynomial reduction (compute_delta_ell!/compute_delta_ell_e2!),
 # each on CPU and GPU, at production scale (N=512). Motivated by two questions:
-#   1. compute_frmf never passes `to_device` to the barrier's `setup!` (unlike compute_pp,
+#   1. compute_shoreline never passes `to_device` to the barrier's `setup!` (unlike compute_pp,
 #      which does) -- so DeformationBarrier/ODETableBarrier/ESPTauBarrier's tensor+reduction
-#      always run on CPU inside compute_frmf, regardless of what `to_device` is passed to
-#      compute_frmf itself. Is that CPU cost actually significant at N=512?
+#      always run on CPU inside compute_shoreline, regardless of what `to_device` is passed to
+#      compute_shoreline itself. Is that CPU cost actually significant at N=512?
 #   2. The 2026-08-24 redshift-dependence fix means the reduction (previously computed once
 #      per R step and reused for every z) must now be recomputed once per (R,z) pair for
-#      DeformationBarrier/ODETableBarrier. sim_compare_e2.jl runs compute_frmf with an
+#      DeformationBarrier/ODETableBarrier. sim_compare_e2.jl runs compute_shoreline with an
 #      8-element z vector -- how much does that multiply the wall time by?
 #
 # Usage (remote GPU machine):
@@ -88,6 +88,6 @@ for (label, dev) in (("CPU", identity), gpu_backend == :amdgpu ? ("GPU", to_devi
 end
 
 println("\n=== Extrapolation to a full sim_compare_e2.jl-style run ===")
-println("n_R=30, n_z=8 (as used by scripts/sim_compare_e2.jl), CPU-only (compute_frmf never")
+println("n_R=30, n_z=8 (as used by scripts/sim_compare_e2.jl), CPU-only (compute_shoreline never")
 println("forwards to_device to the barrier -- see docstring note in this script's header).")
 println("Reduction now runs once per (R,z) pair instead of once per R after the redshift fix.")

@@ -94,9 +94,9 @@ function run_unit(set, ic, m, f, iz)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     @printf("unit %s/%s/%s f=%.2f iz=%d\n", set, ic, m, f, iz); flush(stdout)
     t = @elapsed r = if m == "E2"
-        compute_frmf(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(f), kw...)
+        compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(f), kw...)
     else
-        compute_pr(N_GRID, S.L, S.z[iz], cosmo; barrier=ODETableBarrier(f),
+        compute_pp(N_GRID, S.L, S.z[iz], cosmo; barrier=ODETableBarrier(f),
                    radius_mode=:rmax, interpolate=true, kw...)
     end
     nmat = m == "E2" ? r.n : reshape(r.n, :, 1)

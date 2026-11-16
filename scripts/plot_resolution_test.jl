@@ -1,5 +1,5 @@
 # scripts/plot_resolution_test.jl
-# P1 and PR4 at N=256 vs N=512, same box and seed, Gaussian ICs, z=5 and z=0.
+# PR4 at N=256 vs N=512, same box and seed, Gaussian ICs, z=5 and z=0.
 # Each resolution is drawn on its OWN mass grid -- no interpolation, no re-binning. The vertical
 # line marks N=256's smallest mass (its first filter radius, R_min = 3L/N); below it N=256 simply
 # has no grid, and just above it the first few bins are where a resolution bias would show.

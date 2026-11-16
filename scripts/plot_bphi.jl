@@ -14,15 +14,15 @@ const DIR = get(ENV, "FRMF_BP_OUT",
                 joinpath(@__DIR__, "..", "results", "comparison", "bphi"))
 const F   = joinpath(DIR, "bphi.h5")
 const FRMF_M  = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M   = ["P1", "PR1", "PR2", "PR3", "PR4", "PR4f095"]
+const CAT_M   = ["PR1", "PR2", "PR3", "PR4", "PR4f095"]
 const METHODS = vcat(FRMF_M, CAT_M)
 const LABEL = Dict("A"=>"A (exceedance)", "B"=>"B (shoreline)", "D"=>"D (ST barrier)",
                    "DD"=>"D+D (diffusing)", "E"=>"E (Sandvik)", "E2"=>"E2 (ODE table)",
-                   "E2mod"=>"E2 (0.84)", "P1"=>"P1", "PR1"=>"PR1", "PR2"=>"PR2",
+                   "E2mod"=>"E2 (0.84)", "PR1"=>"PR1", "PR2"=>"PR2",
                    "PR3"=>"PR3", "PR4"=>"PR4", "PR4f095"=>"PR4 (\$f_c\$=0.95)")
 const COL = Dict("A"=>"#7f7f7f", "B"=>"#1f77b4", "D"=>"#2a7f3f", "DD"=>"#8c564b",
                  "E"=>"#e08214", "E2"=>"#c2381f", "E2mod"=>"#d98cb3",
-                 "P1"=>"#7f7f7f", "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
+                 "PR1"=>"#1f77b4", "PR2"=>"#2a7f3f",
                  "PR3"=>"#e08214", "PR4"=>"#c2381f", "PR4f095"=>"#7b2d8e")
 # The methods whose barrier carries an explicit sigma_8 dependence, so 1711.06745 Eq. (3.10)
 # predicts they break the consistency relation. Drawn dashed, so the figure states the
