@@ -14,7 +14,7 @@ using ..GridField: make_k_grid, generate_field, smooth_field_into!,
 using ..Barrier: AbstractBarrier, ConstantBarrier, setup!, reset!, compute_step!,
                   compute_threshold!, barrier_name
 
-export mass_from_R, R_from_mass, compute_exceedance, compute_shoreline,
+export mass_from_R, R_from_mass, mass_grid, compute_exceedance, compute_shoreline,
        save_frmf_result, load_frmf_result
 
 # CPU arrays: FFTW.MEASURE for best throughput. GPU arrays: no flags kwarg (cuFFT/rocFFT).
@@ -39,6 +39,23 @@ Comoving radius corresponding to mass M (h⁻¹ M⊙):
 """
 function R_from_mass(M::Float64, cosmo::CosmologyParams)
     return (3M / (4π * rho_bar_m(cosmo)))^(1/3)
+end
+
+"""
+    mass_grid(N, L, cosmo; n_R=30) -> (R_arr, M_arr)
+
+Log-uniform smoothing radii R (h⁻¹ Mpc) and halo masses M (h⁻¹ M⊙) used by the
+mass-function methods: R spans [3×cell_size, L/4] in n_R points. Useful for pre-computing
+the evaluation grid before a run (e.g. for theoretical curves on the same grid as a FRMF
+run).
+"""
+function mass_grid(N::Int, L::Float64, cosmo::CosmologyParams; n_R::Int=30)
+    cell_size = L / N
+    R_min = 3.0 * cell_size
+    R_max = L / 4.0
+    @assert R_min < R_max "Box too small or grid too coarse for any valid smoothing scale"
+    R_arr = exp.(range(log(R_min), log(R_max), length=n_R))
+    return R_arr, mass_from_R.(R_arr, Ref(cosmo))
 end
 
 # Shared documentation for compute_exceedance / compute_shoreline. Both measure the mass

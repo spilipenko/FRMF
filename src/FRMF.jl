@@ -40,7 +40,7 @@ export make_k_grid, make_k_grids, generate_field, smooth_field, smooth_field_int
 export AbstractBarrier, ConstantBarrier, STBarrier, DiffusingBarrier, DeformationBarrier,
        ESPTauBarrier, ODETableBarrier, setup!, reset!, compute_step!, compute_threshold!,
        barrier_name
-export mass_from_R, R_from_mass, compute_exceedance, compute_shoreline,
+export mass_from_R, R_from_mass, mass_grid, compute_exceedance, compute_shoreline,
        save_frmf_result, load_frmf_result
 export compute_pp, is_local_max26, bin_halo_catalog
 export ng_whitenoise, write_ginnungagap_wn
