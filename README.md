@@ -9,18 +9,20 @@ f_NL models, GPU acceleration, and paired realizations for variance suppression.
 The FRMF pipeline:
 1. Generates a Gaussian (or non-Gaussian) density field on an N³ grid via rfft
 2. Top-hat smooths it at a range of radii R(M) corresponding to halo masses
-3. Counts the fraction of cells exceeding the linear collapse threshold δ_c(z)
-4. Differentiates numerically to obtain dn/d ln M
+3. Applies a collapse barrier and counts cells (or peaks) above it
+4. Converts the counting to the halo mass function dn/d ln M
 
-This is the Press–Schechter exceedance approach implemented as a Monte Carlo field
-estimator, enabling direct comparison with analytical predictions and straightforward
-extension to scale-dependent PNG.
+FRMF provides three mass-function methods — **exceedance** (`compute_exceedance`),
+**shoreline** (`compute_shoreline`), and **peak-patch** (`compute_pp`) — sharing one
+interface and all compatible with any of six collapse barriers: constant, Sheth–Tormen,
+diffusing (Maggiore–Riotto), Sandvik deformation-tensor, ESPτ shear, and the BM96 ODE table.
+The full physics and mathematics specification is in `FRMF_project.md`.
 
 ## Features
 
 - **Gaussian fields** — rfft pipeline, normalized to match σ₈; Planck 2015 defaults
-- **Constant f_NL** — local PNG via Φ_NG = φ_G + f_NL(φ_G² − ⟨φ_G²⟩) (Phase 3)
-- **Running f_NL models** — Baldi et al. tanh, step function, power law, log-k Gaussian (Phases 4–5)
+- **Constant f_NL** — local PNG via Φ_NG = φ_G + f_NL(φ_G² − ⟨φ_G²⟩)
+- **Running f_NL models** — Baldi et al. tanh, step function, power law, log-k Gaussian
 - **Analytical HMF ratios** — LoVerde (2008), MVJ/Baldi (2024), Grossi (2007)
 - **Paired realizations** — Angulo & Pontzen (2016) variance suppression (~4×)
 - **Multi-redshift** — single field generation, exceedance counted at multiple z
@@ -71,7 +73,7 @@ include("src/FRMF.jl")
 using .FRMF
 
 cosmo  = planck2015()
-result = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
+result = compute_shoreline(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
 
 result.M      # halo masses [h⁻¹ M⊙]
 result.n      # dn/d ln M  [h³ Mpc⁻³]
@@ -88,8 +90,8 @@ fNL    = 100.0
 gen_ng = (N, L, A, c; seed=42, anti=false) ->
              generate_ng_field(N, L, A, c, fNL; seed=seed, anti=anti)
 
-r_g  = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
-r_ng = compute_frmf(256, 200.0, 0.0, cosmo; Nreal=4, paired=true, generator=gen_ng)
+r_g  = compute_shoreline(256, 200.0, 0.0, cosmo; Nreal=4, paired=true)
+r_ng = compute_shoreline(256, 200.0, 0.0, cosmo; Nreal=4, paired=true, generator=gen_ng)
 
 ratio = r_ng.n ./ r_g.n          # n_NG / n_G
 ```
@@ -104,7 +106,7 @@ ratio_mvj_vals   = [ratio_mvj(m,   0.0, fNL, A, cosmo) for m in M]
 ratio_grossi_vals = [ratio_grossi(m, 0.0, fNL, A, cosmo) for m in M]
 ```
 
-### Running f_NL (Phase 5 models)
+### Running f_NL
 
 ```julia
 # Step function rising from 0 to fNL=600 around k ≈ 0.15 h/Mpc (UV default)
@@ -119,7 +121,7 @@ F_gauss = make_fnl_gaussian(1200.0, 2.0; sigma_lnk=0.1)
 gen = (N, L, A, c; seed=42, anti=false) ->
           generate_fk_field(N, L, A, c, F_step; seed=seed, anti=anti)
 
-result = compute_frmf(256, 64.0, 0.25, cosmo; Nreal=4, paired=true, generator=gen)
+result = compute_shoreline(256, 64.0, 0.25, cosmo; Nreal=4, paired=true, generator=gen)
 ```
 
 The analytical ratio functions (`ratio_lv_running`, `ratio_mvj_running`,
@@ -130,13 +132,13 @@ The analytical ratio functions (`ratio_lv_running`, `ratio_mvj_running`,
 ```julia
 using CUDA                    # or: using AMDGPU (then to_device=ROCArray)
 
-result = compute_frmf(512, 100.0, 0.0, cosmo;
+result = compute_shoreline(512, 100.0, 0.0, cosmo;
                       Nreal=4, paired=true, to_device=CuArray)
 ```
 
 Field generation always runs on CPU. The smoothing loop — top-hat window multiply,
 irfft, and scalar reductions — runs on GPU. CUDA/AMDGPU are not FRMF dependencies;
-load whichever package you need before calling `compute_frmf`.
+load whichever package you need before calling `compute_shoreline`.
 
 **Approximate VRAM requirements:**
 
@@ -149,7 +151,7 @@ load whichever package you need before calling `compute_frmf`.
 ### Multi-redshift
 
 ```julia
-result = compute_frmf(256, 200.0, [0.0, 1.0, 3.0], cosmo; Nreal=4, paired=true)
+result = compute_shoreline(256, 200.0, [0.0, 1.0, 3.0], cosmo; Nreal=4, paired=true)
 
 result.n       # (n_R × n_z) matrix
 result.n_std   # (n_R × n_z) matrix
@@ -161,14 +163,17 @@ result.z       # [0.0, 1.0, 3.0]
 Non-interactive runners for remote/HPC use (ASCII output, no progress bars):
 
 ```bash
-# Multi-redshift FRMF run; saves results/multiz.jls
-julia --project=. scripts/run_multiz.jl [output.jls]
-
 # Timing benchmark, N = 256 … 2048
 JULIA_NUM_THREADS=4 FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark.jl
 
 # Per-step pipeline benchmark for a single realization
 FFTW_NUM_THREADS=4 julia --project=. scripts/benchmark_pipeline.jl
+
+# One-time BM96 collapse-table precompute (input to ODETableBarrier)
+julia --project=. scripts/build_collapse_table.jl
+
+# Validate the BM96 ODE solver against SMT eq. (3)
+julia --project=. scripts/validate_bm96_ode.jl
 ```
 
 ## Tests
@@ -186,7 +191,10 @@ julia --project=. test/runtests.jl
 | `GrowthFactor` | `growth_factor`, `delta_c` |
 | `PressSchechter` | `ps_hmf`, `ps_exceedance`, `ps_hmf_box`, `ps_exceedance_box` |
 | `GridField` | `generate_field`, `generate_ng_field`, `generate_fk_field`, `smooth_field_into!`, `exceedance_fraction`, `measure_skewness`, `measure_rms` |
-| `MassFunction` | `compute_frmf` |
+| `MassFunction` | `compute_exceedance`, `compute_shoreline`, `mass_grid` |
+| `PeakPatch` | `compute_pp`, `is_local_max26`, `bin_halo_catalog` |
+| `Barrier` | `ConstantBarrier`, `STBarrier`, `DiffusingBarrier`, `DeformationBarrier`, `ESPTauBarrier`, `ODETableBarrier` |
+| `EllipsoidalCollapse` | `build_collapse_table`, `t_e2_fit` |
 | `NonGaussian` | `ratio_lv/mvj/grossi`, `make_fnl_tanh/step/powerlaw/gaussian`, `skewness_integrals_running`, `ratio_*_running` |
 
 The full physics and mathematics specification is in `FRMF_project.md`.

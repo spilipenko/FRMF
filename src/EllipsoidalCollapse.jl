@@ -19,7 +19,7 @@ const terminate! = OrdinaryDiffEq.SciMLBase.terminate!
 """
 BM96 ellipsoidal-collapse ODE (Bond & Myers 1996, Appendix A), implementing
 FRMF_project.md Sec 3.6. Builds the T(u,s) collapse-threshold table used by
-Method E2/P4 (Sec 5.5) and validates the ODE against SMT (2001) eq. (3)
+`ODETableBarrier` (§5.7) and validates the ODE against SMT (2001) eq. (3)
 per Sec 12.6.
 
 **Two trial-trace conventions -- do not conflate them.** The low-level
@@ -231,7 +231,7 @@ when `abar` reaches `abar_max`, or when the integration time reaches
 **`tspan_max` matters, and silently truncating it gives wrong-looking `NaN`s
 that are easy to mistake for "outside the physical wedge."** For EdS
 (`cosmo.Omega_m=1`), `abar(t)=(abar0^1.5+1.5t)^(2/3)`, so `tspan_max=200`
-only reaches `abar~40` -- generous for `abar_max<=1` (Method E2 table-building)
+only reaches `abar~40` -- generous for `abar_max<=1` (ODE-table building)
 but shapes near the true critical threshold take arbitrarily long to freeze
 ("critical slowing down"; no finite `tspan_max` resolves that limit) and can
 still be cut off here even for legitimate, non-extreme `(e_v,p_v)` in the
@@ -300,7 +300,7 @@ function ellipsoid_freeze_abar(e_v, p_v, Fpk0, cosmo::CosmologyParams, gs::Cubic
 end
 
 # ---------------------------------------------------------------------------
-# Table-mode wrapper (Sec 5.5 Method E2 precompute)
+# Table-mode wrapper (ODE-table precompute)
 # ---------------------------------------------------------------------------
 
 """
@@ -317,7 +317,7 @@ ev_pv_from_grid(u, s, delta_trial, delta_c=1.686) =
 """
     table_trial_collapsed(u, s, delta_trial, cosmo, gs; z_start=40.0, f_r=0.18) -> (Bool, Float64)
 
-One bisection trial for the T(u,s) table (Sec 5.5 Method E2 precompute,
+One bisection trial for the T(u,s) table (ODE-table precompute,
 step 2). `delta_trial` is the trace LINEARLY EXTRAPOLATED TO abar=1 (see
 module docstring); `Fpk0 = delta_trial * growth_factor(z_start, cosmo)` is
 the actual initial trace fed to the ODE. Returns whether axis 1 has frozen
@@ -336,7 +336,7 @@ end
     bisect_delta_coll(u, s, cosmo, gs; delta_lo=1.686, delta_hi=8*1.686, n_iter=10, max_expand=30) -> Float64
 
 Bisect on the trial trace delta to find delta_coll(u,s), the smallest delta
-for which axis 1 has frozen by abar=1 (Sec 5.5 Method E2 precompute, step 2).
+for which axis 1 has frozen by abar=1 (ODE-table precompute, step 2).
 Returns `Inf` if even `delta_hi` does not collapse by abar=1 (marked `T=Inf`
 in the table -- Sec 3.6 "Required table coverage").
 
@@ -427,7 +427,7 @@ end
 """
     build_collapse_table(u_grid, s_grid, cosmo; z_start=40.0, f_r=0.18, n_iter=10, delta_c=1.686, normalize_spherical=true) -> Matrix{Float64}
 
-One-time precomputation of the T(u,s) table (Sec 5.5 Method E2, Sec 3.6
+One-time precomputation of the T(u,s) table (§5.7, §6
 "Required table coverage"). `T[i,j] = delta_coll(u_grid[i], s_grid[j]) /
 delta_c` (may be `Inf`). Parallelized across grid points with
 `Threads.@threads`; the growth spline is built once and shared (read-only)
@@ -442,9 +442,9 @@ table has `T(0,0) = 1` exactly. Without this, the raw table has `T(0,0) ~
 BM96's own acknowledged ~5% freeze-out-truncation undershoot at `f_r=0.18`
 (Sec 12.6 item 1) -- a known artifact of the discrete freeze-out cutoff, not
 new physics (the continuum, no-truncation spherical limit is exactly 1.686).
-Every other FRMF barrier (`ConstantBarrier`/PS, Method E's Sandvik polynomial)
+Every other FRMF barrier (`ConstantBarrier`/PS, `DeformationBarrier`'s Sandvik polynomial)
 is anchored to `Delta_c=1.686` at sphericity by construction; leaving Method
-E2/P4 un-renormalized would give them a spurious ~5% "easier to collapse"
+`ODETableBarrier` un-renormalized would give them a spurious ~5% "easier to collapse"
 bias relative to every other method even for perfectly round cells. Set
 `normalize_spherical=false` only to inspect the raw, un-renormalized ODE
 output directly (e.g. for a Sec 12.6-style diagnostic comparison).
@@ -497,7 +497,7 @@ end
 load_collapse_table(path::String) = h5open(load_collapse_table, path, "r")
 
 # ---------------------------------------------------------------------------
-# Closed-form fit to T(u,s), for Method E2/P4's per-cell barrier evaluation
+# Closed-form fit to T(u,s), for `ODETableBarrier`'s per-cell barrier evaluation
 # ---------------------------------------------------------------------------
 
 # Coefficients from a Levenberg-Marquardt fit of
@@ -539,9 +539,9 @@ load_collapse_table(path::String) = h5open(load_collapse_table, path, "r")
 # known artifact of the DISCRETE f_r cutoff, not new physics: the continuum
 # (no-truncation) spherical-collapse limit is exactly 1.686 (verified via the
 # closed-form Kepler/cycloid reduction, Sec 12.6), and every other FRMF
-# barrier (ConstantBarrier/PS, Method E's Sandvik polynomial, which is exactly
+# barrier (ConstantBarrier/PS, `DeformationBarrier`'s Sandvik polynomial, which is exactly
 # 1.686 at zero asphericity by construction) is anchored to 1.686 at
-# sphericity. Using the raw, un-renormalized table for Method E2/P4 would give
+# sphericity. Using the raw, un-renormalized table for `ODETableBarrier` would give
 # them a spurious ~5% "easier to collapse" bias relative to every other
 # method even for perfectly round cells. `build_collapse_table`'s
 # `normalize_spherical=true` default (dividing the whole table by its own
@@ -581,7 +581,7 @@ end
 """
     t_e2_fit(u, s) -> Float64
 
-Fast closed-form approximation to the Method E2 table `T(u,s) =
+Fast closed-form approximation to the ODE table `T(u,s) =
 delta_coll(u,s)/delta_c`, fitted to the production ODE table AFTER spherical
 renormalization (`T(0,0)=1` exactly -- see `_T_E2_FIT_COEFFS` for why, and
 for the fit's full accuracy/provenance). Use this instead of
@@ -731,7 +731,7 @@ end
 """
     t_e2_fit_delta_cc(e_v, p_v; delta_c=1.686, x_lo=0.5, x_hi=20.0) -> Float64
 
-`t_e2_fit` (Method E2's closed-form fit to the BM96 ODE table), solved
+`t_e2_fit` (`ODETableBarrier`'s closed-form fit to the BM96 ODE table), solved
 self-consistently for the trace (u,s = x*(e_v-p_v), x*(3e_v+p_v), x =
 delta_cc/delta_c) at FIXED shape -- the same self-consistent substitution
 used by [`sandvik_delta_cc`](@ref)/[`smt_delta_cc`](@ref), so all three are

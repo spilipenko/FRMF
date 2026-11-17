@@ -48,7 +48,7 @@ end
     make_k_grids(N, L) -> (k_mag, kx_3d, ky_3d, kz_3d)
 
 Like `make_k_grid` but also returns the three component grids kx, ky, kz as full
-Float32 arrays of shape (N÷2+1, N, N). Used by Method E to form the deformation
+Float32 arrays of shape (N÷2+1, N, N). Used by `DeformationBarrier` to form the deformation
 tensor projections k_i k_j / k².
 """
 function make_k_grids(N::Int, L::Float64)
@@ -73,7 +73,7 @@ end
     apply_tophat_window!(work_hat, delta_hat, k_mag, R)
 
 Fill `work_hat` with the top-hat filtered Fourier field δ̂_R(k) = δ̂(k) W(|k|R),
-without performing the irfft. Used by Method E after `smooth_field_into!` has
+without performing the irfft. Used by `DeformationBarrier` after `smooth_field_into!` has
 consumed work_hat, to restore δ̂_R for the deformation tensor projections.
 """
 function apply_tophat_window!(work_hat::Array{ComplexF32,3},
@@ -223,7 +223,7 @@ end
 """
     compute_delta_ell_e2!(delta_ell, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0, Dz=1.0)
 
-Method E2's per-cell ellipsoidal collapse threshold, using the closed-form
+`ODETableBarrier`'s per-cell ellipsoidal collapse threshold, using the closed-form
 fit `EllipsoidalCollapse.t_e2_fit` to the BM96 ODE table `T(u,s)` (Sec 3.6,
 Sec 12.7) in place of `compute_delta_ell!`'s Sandvik polynomial:
 
@@ -237,8 +237,8 @@ formula) -- this is exactly the z-dependent condition FRMF_project.md §3.6 deri
 ratios), see `compute_delta_ell!`'s docstring for why Dz must multiply the shape terms
 rather than only divide the final output. Same structure as `compute_delta_ell!` (same six
 real-space tensor components, same `Threads.@threads`/broadcast CPU-GPU split) -- only the
-per-cell reduction differs, so `ODETableBarrier` (Method E2) otherwise mirrors
-`DeformationBarrier` (Method E) exactly.
+per-cell reduction differs, so `ODETableBarrier` otherwise mirrors
+`DeformationBarrier` exactly.
 """
 function compute_delta_ell_e2!(delta_ell::Array{Float32,3},
                                  psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
@@ -297,8 +297,7 @@ end
 
 Compute the six real-space deformation tensor components at smoothing scale R:
   Psi_ab(x) = IFFT[(k_a k_b / k^2) delta_hat_R(k)] * norm,  delta_hat_R(k) = delta_hat(k) W(kR)
-k=0 mode is zero (guarded division by k_sq_3d). Shared by `DeformationBarrier` (Method E
-/ P3, Sandvik eigenvalue polynomial) and `ESPTauBarrier` (P2, trace-free quadratic
+k=0 mode is zero (guarded division by k_sq_3d). Shared by `DeformationBarrier` (Sandvik eigenvalue polynomial) and `ESPTauBarrier` (trace-free quadratic
 invariant) -- both need the identical six-FFT tensor computation; only the downstream
 per-cell reduction of the six components differs.
 
@@ -388,8 +387,8 @@ This is exactly the opposite of `compute_delta_ell!`/`compute_delta_ell_e2!`, wh
 shape terms go as `x^1.3557` and so are NOT homogeneous of degree 1 -- there the `Dz`
 inside genuinely survives the `1/Dz` outside. The 2026-08-24 redshift fix was about that
 non-homogeneity, and the same edit was applied here, where it should have been a no-op.
-Before the fix the error happened to cancel most of Method P's own redshift drift, which
-made P2 look misleadingly well-behaved in `scripts/drift_mechanism_tests.jl`.
+Before the fix the error happened to cancel most of the peak-patch method's own redshift drift, which
+made `ESPTauBarrier` look misleadingly well-behaved.
 
 tr[Psibar^2] is clamped to >= 0 before the sqrt to guard against floating-point
 round-off in the near-isotropic (spherical) limit, where it should be exactly zero.

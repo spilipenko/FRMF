@@ -78,7 +78,7 @@ barrier_name(::AbstractBarrier) = "unknown"
 """
     ConstantBarrier()
 
-Fixed collapse threshold δ_c = Δ_c = 1.686 at all scales and cells (Method B).
+Fixed collapse threshold δ_c = Δ_c = 1.686 at all scales and cells.
 """
 struct ConstantBarrier <: AbstractBarrier end
 
@@ -91,7 +91,7 @@ compute_step!(::ConstantBarrier, field_cpu, k_cpu, norm, i, sigma_arr, R) = Floa
 """
     STBarrier()
 
-Sheth-Tormen scale-dependent moving barrier B_ST(σ_R²) — Method D-ST.
+Sheth-Tormen scale-dependent moving barrier B_ST(σ_R²).
 Spatially uniform at each R step; caller applies 1/D(z) for redshift.
 B_ST(s) = Δ_c √a [1 + b(s/aΔ_c²)^c], a=0.707, b=0.485, c=0.615.
 """
@@ -117,7 +117,7 @@ compute_threshold!(::STBarrier, i, sigma_arr, R, Dz::Float64) =
     DiffusingBarrier(D_B=0.41)
 
 Per-cell stochastic barrier performing a random walk in variance space
-(Maggiore & Riotto 2010, Paper II) — Method D-diff.
+(Maggiore & Riotto 2010, Paper II).
 At each R step: B[x] += sqrt(2 D_B Δs) N(0,1), where Δs = σ²(R_i) - σ²(R_{i+1}).
 D_B=0.41 matches the Sheth-Tormen calibration (a = 1/(1+D_B) = 0.707).
 
@@ -183,8 +183,7 @@ end
     DeformationBarrier(factor=1.0)
 
 Per-cell ellipsoidal collapse threshold from the local deformation tensor
-eigenvalues (Sandvik et al. 2006; Maggiore & Riotto 2010 Paper II eq. 15)
-— Method E.
+eigenvalues (Sandvik et al. 2006; Maggiore & Riotto 2010 Paper II eq. 15).
 
 At each R step, computes six irffts for Ψ_αβ(x) = IFFT[(kα kβ/k²) δ̂_R(k)],
 solves the 3×3 eigenvalue problem per cell, and applies the asphericity formula:
@@ -275,7 +274,7 @@ end
     ODETableBarrier(factor=1.0)
 
 Per-cell ellipsoidal collapse threshold from the closed-form fit to the BM96
-ODE table `T(u,s)` (FRMF_project.md Sec 3.6, Sec 5.5 Method E2, Sec 12.7) --
+ODE table `T(u,s)` (FRMF_project.md §6) --
 `EllipsoidalCollapse.t_e2_fit`, fitted to the spherically-renormalized
 production table (worst-case 1.25% error, exact at the spherical point; see
 `t_e2_fit`'s and `_T_E2_FIT_COEFFS`'s docstrings). Replaces `DeformationBarrier`'s
@@ -364,8 +363,7 @@ end
 """
     ESPTauBarrier(beta=0.5)
 
-Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016) -- Method
-P2 (FRMF_project.md Section 3.5 "ESPtau shear scalar", Section 5.5 Method P). The
+Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FRMF_project.md §5.6). The
 literature formula is
 
   B = delta_c + beta_tilde * sigma_0T * tau,   beta_tilde = beta * sqrt((1-gamma^2)/5)
@@ -376,7 +374,7 @@ the cross-correlation between the (top-hat-filtered) tidal tensor and a second,
 Gaussian-filtered "shape tensor" used in the full peak-conditioned construction to
 subtract the part of the shear already implied by the peak's own curvature.
 
-FRMF's adopted P2 (per FRMF_project.md: "No eigenvalue decomposition is needed for P2 --
+FRMF's adopted ESPτ barrier (per FRMF_project.md: "No eigenvalue decomposition is needed --
 only the trace of Psibar^2") does not compute that second shape tensor or its eigenbasis,
 which is equivalent to setting gamma=0: beta_tilde = beta/sqrt(5). With
 tau(x) = sqrt(15/2) * sqrt(tr[Psibar_ij(x)^2]) / sigma_0T (the normalization that makes
