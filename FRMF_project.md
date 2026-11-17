@@ -20,14 +20,14 @@ any barrier):
 
 and **six collapse barriers** (the collapse criterion applied at each smoothing scale):
 
-| barrier | criterion | § |
-|---|---|---|
-| `ConstantBarrier` | fixed $\Delta_c = 1.686$ | §5.2 |
-| `STBarrier` | Sheth–Tormen moving barrier | §5.3 |
-| `DiffusingBarrier` | Maggiore–Riotto stochastic barrier | §5.4 |
-| `DeformationBarrier` | Sandvik ellipsoidal (eigenvalues) | §5.5 |
-| `ESPTauBarrier` | trace-free shear scalar | §5.6 |
-| `ODETableBarrier` | BM96 ODE table $T(u,s)$ | §5.7 |
+| barrier              | criterion                          | §    |
+| -------------------- | ---------------------------------- | ---- |
+| `ConstantBarrier`    | fixed $\Delta_c = 1.686$           | §5.2 |
+| `STBarrier`          | Sheth–Tormen moving barrier        | §5.3 |
+| `DiffusingBarrier`   | Maggiore–Riotto stochastic barrier | §5.4 |
+| `DeformationBarrier` | Sandvik ellipsoidal (eigenvalues)  | §5.5 |
+| `ESPTauBarrier`      | trace-free shear scalar            | §5.6 |
+| `ODETableBarrier`    | BM96 ODE table $T(u,s)$            | §5.7 |
 
 Supporting material: the deformation tensor and its eigenvalues (§4); the BM96
 ellipsoidal-collapse ODE behind `ODETableBarrier` (§6); Gaussian and non-Gaussian field
