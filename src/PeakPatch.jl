@@ -196,7 +196,7 @@ end
 # unclaimed AND have passed the barrier at some radius >= the current one (Rmax > 0). The
 # barrier test is NOT applied to delta_R here -- passing is recorded in Rmax by _update_rmax!,
 # which is the whole point of the method. Sorted by descending density at the cell's own Rmax
-# (FRMF_PR.md step 4e), not at the current scale.
+# (FRMF_project.md §7.5 step c), not at the current scale.
 function _collect_candidates_pr(delta_R::Array{Float32,3}, claimed::Array{Bool,3},
                                  Rmax::Array{Float32,3}, DeltaAtRmax::Array{Float32,3},
                                  N::Int, prev::Vector{Int}, next::Vector{Int})
@@ -229,7 +229,7 @@ end
                interpolate=true, fftw_threads=1, to_device=identity, show_progress=false,
                verbose=false) -> NamedTuple
 
-Peak-patch mass function (peak-radius variant; see `FRMF_PR.md`). Unlike
+Peak-patch mass function (peak-radius variant; see `FRMF_project.md` §7.5). Unlike
 `compute_shoreline`, which assigns a trajectory to every cell independently, this restricts
 halo candidates to local density maxima and assigns each accepted peak its own spherical
 Lagrangian patch. The patch radius is the *maximal* radius `Rmax` at which the peak's cell
@@ -251,7 +251,7 @@ has its crossing outside the grid.
 
 **`radius_mode`** selects the claim radius. `:rmax` (default) is the method as specified:
 claim a sphere of radius `Rmax[x]` and normalise `f_min` by `(4/3)pi Rmax[x]^3`
-(`FRMF_PR.md` steps 4e/4f). `:current` claims radius `R_i` and normalises by
+(`FRMF_project.md` §7.5 steps e/f). `:current` claims radius `R_i` and normalises by
 `(4/3)pi R_i^3` instead, so `Rmax` acts purely as a relaxed acceptance test and masses stay
 bounded by the filter scale; it is kept only as a diagnostic control that isolates how much of
 the effect comes from the enlarged radius rather than from the enlarged candidate set.

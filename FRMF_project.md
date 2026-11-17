@@ -22,7 +22,7 @@ and **six collapse barriers** (the collapse criterion applied at each smoothing 
 
 | barrier | criterion | § |
 |---|---|---|
-| `ConstantBarrier` | fixed $\delta_c = 1.686$ | §5.2 |
+| `ConstantBarrier` | fixed $\Delta_c = 1.686$ | §5.2 |
 | `STBarrier` | Sheth–Tormen moving barrier | §5.3 |
 | `DiffusingBarrier` | Maggiore–Riotto stochastic barrier | §5.4 |
 | `DeformationBarrier` | Sandvik ellipsoidal (eigenvalues) | §5.5 |
@@ -221,7 +221,7 @@ implemented by `normalize_amplitude` in `PowerSpectrum.jl` (it evaluates
 
 ### 2.6 Box-mode variance $\sigma_R$
 
-The variance of §2.5 uses the full continuum spectrum. The discrete FRMF field, however,
+The variance of §2.5 uses the full continuum spectrum. The discrete field, however,
 contains only the modes present in a finite box, $k \in [k_{\mathrm{min}}, k_{\mathrm{Nyq}}]$
 with $k_{\mathrm{min}} = 2\pi/L$ and $k_{\mathrm{Nyq}} = \pi N/L$. The corresponding box-limited
 variance is
@@ -229,10 +229,8 @@ variance is
 $$\sigma_{R,\mathrm{box}}^2 = \frac{1}{2\pi^2}\int_{k_{\mathrm{min}}}^{k_{\mathrm{Nyq}}} k^2\, dk\; P(k)\, W^2(kR),$$
 
 implemented by `sigma_R_box` in `PowerSpectrum.jl` (the same log-$k$ integrand as `sigma_R`,
-integrated over `[k_min, k_max]`). This is the variance the discrete FRMF field actually has;
-comparing FRMF against the analytical mass function with this $\sigma$ rather than the
-continuum $\sigma_R$ removes the finite-box (IR) and UV-cutoff biases and isolates purely
-statistical noise.
+integrated over `[k_min, k_max]`). This is the variance the discrete field actually has.
+Since FRMF uses Pen 1997 method to generate ICs, which takes into account the finite box effects, all the quantities that calculate variance from the realization must be compared against $\sigma_R$ and NOT $\sigma_{R,\mathrm{box}}$ -- otherwise the finite box effects are doubled, see §12.1.
 
 ---
 
@@ -278,7 +276,7 @@ FRMF uses the EdS value $\Delta_c = 1.686$ throughout.
 
 ## 4. Deformation tensor and eigenvalues (`GridField.jl`)
 
-The density-only collapse criterion $\delta_R(\mathbf{x}) > \delta_c$ treats every proto-halo as spherically symmetric. Real proto-halos are triaxial ellipsoids whose three principal axes collapse at different times depending on the local tidal field. The deformation tensor $\Psi_{ij}$ (defined below; §4) encodes this anisotropy, and its eigenvalues feed every per-cell barrier in §5. This section fixes the definition and the numerical construction of $\Psi_{ij}$ and its eigenvalues; the three eigenvalue-based barriers that consume it are described in §5.5–§5.7.
+The density-only collapse criterion $\delta_R(\mathbf{x}) > \delta_c(z)$ treats every proto-halo as spherically symmetric. Real proto-halos are triaxial ellipsoids whose three principal axes collapse at different times depending on the local tidal field. The deformation tensor $\Psi_{ij}$ (defined below; §4) encodes this anisotropy, and its eigenvalues feed every per-cell barrier in §5. This section fixes the definition and the numerical construction of $\Psi_{ij}$ and its eigenvalues; the three eigenvalue-based barriers that consume it are described in §5.5–§5.7.
 
 ### 4.1 Definition and Fourier construction
 
@@ -345,7 +343,7 @@ Every collapse barrier is a subtype of `AbstractBarrier` implementing five metho
 **Two return conventions.** The distinction is whether the threshold is a *homogeneous (degree-1)* function of the underlying $z=0$ field:
 
 - **Homogeneous — `Float32` or `AbstractArray{Float32,3}` return.** A threshold satisfying $\mathrm{threshold}(z) = \mathrm{threshold}(z{=}0)/D(z)$ *exactly* can be computed at $z=0$ and rescaled by the caller as a uniform $1/D(z)$ factor — a scalar via `shore_update!(shore, delta_R, thr/Dz)`, an array via the 4-argument `shore_update_barrier!(shore, delta_R, thr, 1/Dz)` (which avoids allocating a scaled copy per $z$). `ConstantBarrier` (§5.2) is the pure case.
-- **`nothing` return.** When $D(z)$ enters the formula *nonlinearly* (a fractional power of a field combination, or a $\delta_c$ sitting inside a bracket), a uniform post-hoc $1/D(z)$ is *not* equivalent to evaluating the barrier at the physical field value at redshift $z$. `compute_step!` then performs only the $R$-dependent, $z$-independent work (for the tensor barriers, the six-FFT $\Psi_{ij}$ computation cached in the barrier's own scratch arrays) and returns `nothing`; `compute_threshold!` must be called once per $(R,z)$ to fold $D(z)$ into the nonlinear reduction itself. This applies to `STBarrier` (§5.3), `DiffusingBarrier` (§5.4), `DeformationBarrier` (§5.5), `ESPTauBarrier` (§5.6), and `ODETableBarrier` (§5.7).
+- **`nothing` return.** When $D(z)$ enters the formula *nonlinearly* (a fractional power of a field combination, or a $\delta_c(z)$ sitting inside a bracket), a uniform post-hoc $1/D(z)$ is *not* equivalent to evaluating the barrier at the physical field value at redshift $z$. `compute_step!` then performs only the $R$-dependent, $z$-independent work (for the tensor barriers, the six-FFT $\Psi_{ij}$ computation cached in the barrier's own scratch arrays) and returns `nothing`; `compute_threshold!` must be called once per $(R,z)$ to fold $D(z)$ into the nonlinear reduction itself. This applies to `STBarrier` (§5.3), `DiffusingBarrier` (§5.4), `DeformationBarrier` (§5.5), `ESPTauBarrier` (§5.6), and `ODETableBarrier` (§5.7).
 
 `compute_threshold!` returns a reference to the barrier's own scratch array (e.g. `dell_arr`), overwritten on the next call — consume the result before calling again, or `copy()` it if a snapshot across calls is needed.
 
@@ -353,7 +351,7 @@ Every collapse barrier is a subtype of `AbstractBarrier` implementing five metho
 
 The Press–Schechter fixed threshold,
 
-$$B = \delta_c = \Delta_c = 1.686,$$
+$$B = \Delta_c = 1.686,$$
 
 uniform across scales and cells. This is the only barrier that is genuinely homogeneous: `compute_step!` returns `Float32(1.686)`, and the caller applies the $1/D(z)$ factor itself. Implemented: `Barrier.ConstantBarrier`, `barrier_name = "constant"`.
 
@@ -365,7 +363,7 @@ $$B_\mathrm{ST}(s) = \Delta_c\sqrt{a}\left[1 + b\left(\frac{s}{a\Delta_c^2}\righ
 
 The factor $\sqrt{a}$ sets the large-mass ($s \to 0$) limit to $\sqrt{a}\,\Delta_c \approx 0.841\,\Delta_c$. The barrier is scale-dependent but spatially uniform: the same threshold applies to every cell at a given $R$.
 
-**Redshift form.** Because $\delta_c$ appears *inside* the bracket, the correct barrier at redshift $z$ substitutes $\delta_c \to \delta_c(z) = \Delta_c/D(z)$ **throughout** (`st_barrier_z` in `GridField.jl`):
+**Redshift form.** Because $\delta_c(z)$ appears *inside* the bracket, the correct barrier at redshift $z$ substitutes $\Delta_c \to \delta_c(z) = \Delta_c/D(z)$ **throughout** (`st_barrier_z` in `GridField.jl`):
 
 $$B_\mathrm{ST}(s, z) = \sqrt{a}\,\delta_c(z)\left[1 + b\left(\frac{s}{a\,\delta_c(z)^2}\right)^c\right], \qquad \delta_c(z) = \frac{\Delta_c}{D(z)}.$$
 
@@ -397,17 +395,17 @@ For $D_B = 0.41$ ($a = 0.707$), $a^{7/2} \approx 0.25$: the NG exponential is su
 
 Per-cell ellipsoidal-collapse threshold from the local deformation-tensor eigenvalues (Sandvik et al. 2006; cited in Maggiore & Riotto 2010 Paper II eq. 15):
 
-$$\delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3) = \delta_c\left[1 + 0.2809\,(\lambda_2-\lambda_1)^{1.3557} + 0.070\,(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right],$$
+$$\delta_\mathrm{ell}(\lambda_1,\lambda_2,\lambda_3) = \Delta_c\left[1 + 0.2809\,(\lambda_2-\lambda_1)^{1.3557} + 0.070\,(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right],$$
 
-with $\lambda_1 \le \lambda_2 \le \lambda_3$ the ascending eigenvalues of $\Psi_{ij}$ computed from the $z=0$-extrapolated field, and $\delta_c = 1.686 \cdot \mathrm{factor}$. Both correction terms are non-negative in ascending order: $(\lambda_2-\lambda_1) \ge 0$ is the oblate component, and $2\lambda_3-\lambda_2-\lambda_1 = (\lambda_3-\lambda_1)+(\lambda_3-\lambda_2) \ge 0$ is the prolate component. The spherical limit $\lambda_1=\lambda_2=\lambda_3=\delta_R/3$ gives $\delta_\mathrm{ell} = \delta_c$ exactly (both corrections vanish), independent of the common eigenvalue's magnitude. `factor` is a clean amplitude rescaling of the spherical threshold ($\delta_c = 1.686\,\mathrm{factor}$), passed through to `compute_delta_ell!` every step. Implemented: `Barrier.DeformationBarrier` (six-FFT tensor via `GridField.compute_psi_tensor!`, reduction via `GridField.compute_delta_ell!`).
+with $\lambda_1 \le \lambda_2 \le \lambda_3$ the ascending eigenvalues of $\Psi_{ij}$ computed from the $z=0$-extrapolated field, and $\Delta_c = 1.686 \cdot \mathrm{factor}$. Both correction terms are non-negative in ascending order: $(\lambda_2-\lambda_1) \ge 0$ is the oblate component, and $2\lambda_3-\lambda_2-\lambda_1 = (\lambda_3-\lambda_1)+(\lambda_3-\lambda_2) \ge 0$ is the prolate component. The spherical limit $\lambda_1=\lambda_2=\lambda_3=\delta_R/3$ gives $\delta_\mathrm{ell} = \Delta_c$ exactly (both corrections vanish), independent of the common eigenvalue's magnitude. `factor` is a clean amplitude rescaling of the spherical threshold ($\Delta_c = 1.686\,\mathrm{factor}$), passed through to `compute_delta_ell!` every step. Implemented: `Barrier.DeformationBarrier` (six-FFT tensor via `GridField.compute_psi_tensor!`, reduction via `GridField.compute_delta_ell!`).
 
 **Redshift correction (the $D(z)$-folded-into-shape-terms form).** The physical value of the eigenvalue differences at redshift $z$ is $D(z)$ times their $z=0$-extrapolated value, and the ellipsoidal-collapse threshold — a fixed function of the *physical* shape at the epoch being probed, by EdS self-similarity — must be evaluated at that physical value. The correct collapse condition is
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\left[1 + 0.2809\big(D(z)(\lambda_2-\lambda_1)\big)^{1.3557} + 0.070\big(D(z)(2\lambda_3-\lambda_2-\lambda_1)\big)^{1.41205}\right].$$
+$$\delta_R(\mathbf{x}) > \frac{\Delta_c}{D(z)}\left[1 + 0.2809\big(D(z)(\lambda_2-\lambda_1)\big)^{1.3557} + 0.070\big(D(z)(2\lambda_3-\lambda_2-\lambda_1)\big)^{1.41205}\right].$$
 
 **Wrong vs. correct.** Dividing the *whole* bracket uniformly by $D(z)$,
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\left[1 + 0.2809(\lambda_2-\lambda_1)^{1.3557} + 0.070(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right] \quad \text{(WRONG)},$$
+$$\delta_R(\mathbf{x}) > \frac{\Delta_c}{D(z)}\left[1 + 0.2809(\lambda_2-\lambda_1)^{1.3557} + 0.070(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right] \quad \text{(WRONG)},$$
 
 is exact at $z=0$ but wrong at any other $z$, because $x \mapsto x^{1.3557}$ is not homogeneous of degree 1. Concretely the wrong form inflates the shape correction by $D(z)^{-\alpha_2}$ instead of the correct $D(z)^{+(\alpha_2-1)}$, oversuppressing the mass function at higher $z$ (a spurious factor $\sim D(z)^{-1.71} \approx 3\times$ at $z=1.45$, Planck2015). This was a real bug (silently inflating the barrier at $z>0$, worse at higher $z$) fixed by moving $D(z)$ inside the fractional powers — see `compute_delta_ell!`'s docstring. The oblate/prolate arguments are clamped to $\ge 0$ before the fractional-power exponentiation: they are $\ge 0$ in exact arithmetic but roundoff can push one slightly negative in near-degenerate cells, and a non-integer power of a negative real throws a `DomainError`.
 
@@ -417,27 +415,27 @@ Per-cell shear barrier (Castorina, Paranjape, Hahn & Sheth 2016), using the ESP$
 
 $$\bar\Psi_{ij}(\mathbf{x}) = \Psi_{ij}(\mathbf{x}) - \tfrac13\delta_{ij}\,\delta_R(\mathbf{x}), \qquad B(\mathbf{x}) = \frac{\Delta_c}{D(z)} + \beta\sqrt{\tfrac32}\;\sqrt{\mathrm{tr}\big[\bar\Psi_{ij}(\mathbf{x})\,\bar\Psi_{ij}(\mathbf{x})\big]}.$$
 
-**The $\gamma = 0$ simplification.** The full literature form is $B = \delta_c + \tilde\beta\,\sigma_{0T}\,\tau$ with $\tilde\beta = \beta\sqrt{(1-\gamma^2)/5}$, where $\tau = \sqrt{15/2}\,\sqrt{\mathrm{tr}\,\bar\Psi^2}/\sigma_{0T}$ (normalized $\chi(5)$-distributed for a Gaussian field) and $\gamma$ is the cross-correlation between the top-hat tidal tensor and a second, Gaussian-filtered shape tensor used in the full peak-conditioned construction. FRMF's adopted form does not build that second tensor or its eigenbasis — equivalent to $\gamma = 0$, so $\tilde\beta = \beta/\sqrt5$ — and $\sigma_{0T}$ then cancels algebraically ($\langle\mathrm{tr}\,\bar\Psi^2\rangle = \tfrac23\sigma_{0T}^2$ for a Gaussian field), leaving the threshold dependent only on the physical (un-normalized) shear invariant. No eigenvalue decomposition is needed — only $\mathrm{tr}\,\bar\Psi^2$, a quadratic form in the six $\Psi_{ij}$ components already in memory. Implemented: `Barrier.ESPTauBarrier` (reduction `GridField.compute_esptau_threshold!`); $\mathrm{tr}\,\bar\Psi^2$ is clamped to $\ge 0$ before the square root to guard against roundoff in the near-spherical limit.
+**The $\gamma = 0$ simplification.** The full literature form is $B = \delta_c(z) + \tilde\beta\,\sigma_{0T}\,\tau$ with $\tilde\beta = \beta\sqrt{(1-\gamma^2)/5}$, where $\tau = \sqrt{15/2}\,\sqrt{\mathrm{tr}\,\bar\Psi^2}/\sigma_{0T}$ (normalized $\chi(5)$-distributed for a Gaussian field) and $\gamma$ is the cross-correlation between the top-hat tidal tensor and a second, Gaussian-filtered shape tensor used in the full peak-conditioned construction. FRMF's adopted form does not build that second tensor or its eigenbasis — equivalent to $\gamma = 0$, so $\tilde\beta = \beta/\sqrt5$ — and $\sigma_{0T}$ then cancels algebraically ($\langle\mathrm{tr}\,\bar\Psi^2\rangle = \tfrac23\sigma_{0T}^2$ for a Gaussian field), leaving the threshold dependent only on the physical (un-normalized) shear invariant. No eigenvalue decomposition is needed — only $\mathrm{tr}\,\bar\Psi^2$, a quadratic form in the six $\Psi_{ij}$ components already in memory. Implemented: `Barrier.ESPTauBarrier` (reduction `GridField.compute_esptau_threshold!`); $\mathrm{tr}\,\bar\Psi^2$ is clamped to $\ge 0$ before the square root to guard against roundoff in the near-spherical limit.
 
 **The linear shear term carries no $D(z)$ (it cancels).** This is the subtle one, and the opposite of §5.5. The physical barrier at redshift $z$ is $B_\mathrm{phys} = \Delta_c + \beta\sqrt{3/2}\,\tau_\mathrm{phys}$ with $\tau_\mathrm{phys} = D(z)\,\tau_0$ (the shear invariant is built from $z=0$-extrapolated components and grows linearly). But the caller compares $B$ against the **$z=0$** field $\delta_R$, so the whole barrier must be converted to $z=0$ units by dividing by $D(z)$:
 
 $$B = \frac{B_\mathrm{phys}}{D(z)} = \frac{\Delta_c}{D(z)} + \beta\sqrt{\tfrac32}\;\tau_0.$$
 
-Because the shear term is *linear (degree 1)* in the field, the $D(z)$ on it cancels the $1/D(z)$ outside — unlike §5.5's $x^{1.3557}$ terms, which are not homogeneous of degree 1 and so genuinely retain a $D(z)$ inside. A previous version divided only $\Delta_c$ by $D(z)$ while leaving the shear term at its physical value $D(z)\tau_0$, carrying the two terms of one barrier in different units; the shear term was then too small by $D(z)$ ($2\times$ at $z=1.5$, $4.7\times$ at $z=5$), lowering the barrier and inflating the high-$z$ mass function. (Before the fix, that error happened to cancel most of the method's own redshift drift, making it look misleadingly well-behaved in the drift tests.)
+Because the shear term is *linear (degree 1)* in the field, the $D(z)$ on it cancels the $1/D(z)$ outside — unlike §5.5's $x^{1.3557}$ terms, which are not homogeneous of degree 1 and so genuinely retain a $D(z)$ inside. 
 
 ### 5.7 `ODETableBarrier(factor=1.0)`
 
 Per-cell threshold read from the closed-form fit `t_e2_fit` to the BM96 ODE table $T(u,s)$ (§6.8), replacing `DeformationBarrier`'s Sandvik polynomial (which §6.8 finds less accurate against the same table):
 
-$$\delta_\mathrm{ell} = \delta_c\,T_\mathrm{fit}(u, s), \qquad u = \frac{\lambda_2-\lambda_1}{\delta_c}, \qquad s = \frac{2\lambda_3-\lambda_2-\lambda_1}{\delta_c},$$
+$$\delta_\mathrm{ell} = \Delta_c\,T_\mathrm{fit}(u, s), \qquad u = \frac{\lambda_2-\lambda_1}{\Delta_c}, \qquad s = \frac{2\lambda_3-\lambda_2-\lambda_1}{\Delta_c},$$
 
-with $\lambda_1 \le \lambda_2 \le \lambda_3$ the ascending eigenvalues of $\Psi_{ij}$ and $\delta_c = 1.686$. The redshift-dependent condition is (see §6.7 for the derivation, and §5.5 for why $D(z)$ multiplies the shape terms rather than only dividing the output)
+with $\lambda_1 \le \lambda_2 \le \lambda_3$ the ascending eigenvalues of $\Psi_{ij}$ and $\Delta_c = 1.686$. The redshift-dependent condition is (see §6.7 for the derivation, and §5.5 for why $D(z)$ multiplies the shape terms rather than only dividing the output)
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\,T_\mathrm{fit}\!\left(\frac{D(z)(\lambda_2-\lambda_1)}{\delta_c},\;\frac{D(z)(2\lambda_3-\lambda_2-\lambda_1)}{\delta_c}\right).$$
+$$\delta_R(\mathbf{x}) > \frac{\Delta_c}{D(z)}\,T_\mathrm{fit}\!\left(\frac{D(z)(\lambda_2-\lambda_1)}{\Delta_c},\;\frac{D(z)(2\lambda_3-\lambda_2-\lambda_1)}{\Delta_c}\right).$$
 
 Structurally identical to `DeformationBarrier` (same six-FFT tensor computation via `compute_psi_tensor!`, same `Threads.@threads`/broadcast CPU–GPU split) — only the per-cell reduction differs. Implemented: `Barrier.ODETableBarrier` (reduction `GridField.compute_delta_ell_e2!`, fit `EllipsoidalCollapse.t_e2_fit`).
 
-**`factor` is a pure barrier-height multiplier.** The barrier is evaluated as $B = \mathrm{factor}\cdot(\Delta_c/D)\cdot T(u,s)$, with $u,s$ **always normalized by the physical** $\Delta_c = 1.686$ — *not* by `factor`·$\Delta_c$. An earlier implementation applied `factor` by substituting $\Delta_c \to \mathrm{factor}\cdot\Delta_c$ everywhere, which also rescaled $u$ and $s$ and so queried the table at a *different shape* than the cell actually has; since $T$ grows with $u,s$, that partly cancelled the prefactor, leaving `factor=0.84` worth only $0.862$ at $z=5$ and $0.940$ at $z=0$ — a redshift-dependent net effect (because $u,s$ carry $D(z)$) that conflates a calibration choice with the ellipsoid's geometry. The Sheth–Mo–Tormen calibration this factor represents is an amplitude rescale of the whole barrier (their $\sqrt{a}$ with $a=0.707$, i.e. $0.8408$), so the amplitude is where it belongs. This makes `ODETableBarrier(f)` and `DeformationBarrier(f)` mean the same thing; `factor=1.0` is unaffected either way.
+**`factor` is a pure barrier-height multiplier.** The barrier is evaluated as $B = \mathrm{factor}\cdot(\Delta_c/D)\cdot T(u,s)$, with $u,s$ **always normalized by the physical** $\Delta_c = 1.686$ — *not* by `factor`·$\Delta_c$. This makes `ODETableBarrier(f)` and `DeformationBarrier(f)` mean the same thing; `factor=1.0` is unaffected either way.
 
 ## 6. Ellipsoidal collapse (Bond & Myers 1996) (`EllipsoidalCollapse.jl`)
 
@@ -513,17 +511,17 @@ For each axis independently, once $\dot a_i < 0$ (infall) **and** $a_i(t)$ reach
 
 The physical eigenvalues at redshift $z$ are $D(z)\,\lambda_i^\mathrm{lin}$, so the collapse threshold is tabulated as a function of the *physical* shape variables:
 
-$$T(u,s) \equiv \frac{\delta_\mathrm{coll}^\mathrm{phys}(u\delta_c,\, s\delta_c)}{\delta_c}, \qquad u \equiv \frac{v_\mathrm{phys}}{\delta_c} = \frac{D(z)\,v}{\delta_c}, \qquad s \equiv \frac{w_\mathrm{phys}}{\delta_c} = \frac{D(z)\,w}{\delta_c}.$$
+$$T(u,s) \equiv \frac{\delta_\mathrm{coll}^\mathrm{phys}(u\Delta_c,\, s\Delta_c)}{\Delta_c}, \qquad u \equiv \frac{v_\mathrm{phys}}{\Delta_c} = \frac{D(z)\,v}{\Delta_c}, \qquad s \equiv \frac{w_\mathrm{phys}}{\Delta_c} = \frac{D(z)\,w}{\Delta_c}.$$
 
 $T(u,s)$ is computed once at $z=0$ ($D=1$) and is universal (independent of $\sigma_R$ and $z$). The FRMF collapse criterion at redshift $z$ is
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\;T\!\left(\frac{D(z)\,v_R(\mathbf{x})}{\delta_c},\;\frac{D(z)\,w_R(\mathbf{x})}{\delta_c}\right),$$
+$$\delta_R(\mathbf{x}) > \frac{\Delta_c}{D(z)}\;T\!\left(\frac{D(z)\,v_R(\mathbf{x})}{\Delta_c},\;\frac{D(z)\,w_R(\mathbf{x})}{\Delta_c}\right),$$
 
-which reduces at $z=0$ to $\delta_R > \delta_c\,T(v/\delta_c, w/\delta_c)$ with $T(0,0) = 1$.
+which reduces at $z=0$ to $\delta_R > \Delta_c\,T(v/\Delta_c, w/\Delta_c)$ with $T(0,0) = 1$.
 
-**One table entry by bisection** (`bisect_delta_coll`, `table_trial_collapsed`): for a trial trace $\delta$ and fixed $(u,s)$, recover the shape via $e_v = (u+s)\delta_c/(4\delta)$, $p_v = (s-3u)\delta_c/(4\delta)$ (`ev_pv_from_grid`), set the *actual* initial trace $F_\mathrm{pk}(t_0) = \delta \cdot D(\bar a(t_0))/D(1)$ so that the linearly-extrapolated-to-$\bar a=1$ trace equals $\delta$, integrate the ODE to $\bar a = 1$, and check whether axis 1 has frozen by $\bar a = 1$. Bisect on $\delta$ to find the smallest trace $\delta_\mathrm{coll}(u,s)$ that collapses by $\bar a=1$, then $T(u,s) = \delta_\mathrm{coll}(u,s)/\delta_c$. **One full ODE re-integration is needed per bisection step** — the nonlinear $b_i$ feedback precludes any linear rescaling of a single reference run. `build_collapse_table` loops this over the $(u,s)$ grid in parallel (`Threads.@threads`), sharing one read-only growth spline; `save_collapse_table`/`load_collapse_table` persist the result to HDF5.
+**One table entry by bisection** (`bisect_delta_coll`, `table_trial_collapsed`): for a trial trace $\delta$ and fixed $(u,s)$, recover the shape via $e_v = (u+s)\Delta_c/(4\delta)$, $p_v = (s-3u)\Delta_c/(4\delta)$ (`ev_pv_from_grid`), set the *actual* initial trace $F_\mathrm{pk}(t_0) = \delta \cdot D(\bar a(t_0))/D(1)$ so that the linearly-extrapolated-to-$\bar a=1$ trace equals $\delta$, integrate the ODE to $\bar a = 1$, and check whether axis 1 has frozen by $\bar a = 1$. Bisect on $\delta$ to find the smallest trace $\delta_\mathrm{coll}(u,s)$ that collapses by $\bar a=1$, then $T(u,s) = \delta_\mathrm{coll}(u,s)/\Delta_c$. **One full ODE re-integration is needed per bisection step** — the nonlinear $b_i$ feedback precludes any linear rescaling of a single reference run. `build_collapse_table` loops this over the $(u,s)$ grid in parallel (`Threads.@threads`), sharing one read-only growth spline; `save_collapse_table`/`load_collapse_table` persist the result to HDF5.
 
-**Lower-bracket expansion caveat.** $\delta_\mathrm{lo} = \Delta_c = 1.686$ is **not** a safe lower bracket bound and must be verified, not assumed. Because of the §6.6 freeze-out undershoot, $\Delta_c$ itself is typically already inside the collapsed region for the spherical point, so bisecting $[\Delta_c, 8\Delta_c]$ without checking would converge to the fixed lower bound regardless of the true threshold. `bisect_delta_coll` therefore tests $\delta_\mathrm{lo}$ and, if it is already collapsed, halves it repeatedly (up to `max_expand` times) until a non-collapsed point is found before bisecting normally. Points that do not collapse even by $8\Delta_c$ are marked $T = \infty$; empirically the production table has 0% $T = \infty$ over $u\in[0,4], s\in[0,8]$ — a feature of the $(u,s)$ parametrization: as the bisection raises the trial trace, the implied shape $e_v = (u+s)\delta_c/(4\delta)$ shrinks, so more elongated $(u,s)$ points resolve to a larger critical trace at a correspondingly milder shape, and the shape at the resolved threshold never exceeds $e_v \approx 0.46$.
+**Lower-bracket expansion caveat.** $\delta_\mathrm{lo} = \Delta_c = 1.686$ is **not** a safe lower bracket bound and must be verified, not assumed. Because of the §6.6 freeze-out undershoot, $\Delta_c$ itself is typically already inside the collapsed region for the spherical point, so bisecting $[\Delta_c, 8\Delta_c]$ without checking would converge to the fixed lower bound regardless of the true threshold. `bisect_delta_coll` therefore tests $\delta_\mathrm{lo}$ and, if it is already collapsed, halves it repeatedly (up to `max_expand` times) until a non-collapsed point is found before bisecting normally. Points that do not collapse even by $8\Delta_c$ are marked $T = \infty$; empirically the production table has 0% $T = \infty$ over $u\in[0,4], s\in[0,8]$ — a feature of the $(u,s)$ parametrization: as the bisection raises the trial trace, the implied shape $e_v = (u+s)\Delta_c/(4\delta)$ shrinks, so more elongated $(u,s)$ points resolve to a larger critical trace at a correspondingly milder shape, and the shape at the resolved threshold never exceeds $e_v \approx 0.46$.
 
 **Spherical renormalization (required, not automatic).** A *raw* table does **not** satisfy $T(0,0) = 1$: it comes out to $\approx 0.95$ (raw $\delta_\mathrm{coll}(0,0) \approx 1.60$), the §6.6 freeze-out undershoot. Since every other barrier (`ConstantBarrier`, the Sandvik polynomial) is anchored to $\Delta_c = 1.686$ at sphericity by construction, using the raw table would give `ODETableBarrier` a spurious $\sim 5\%$ "easier to collapse" bias even for perfectly round cells. `build_collapse_table`'s `normalize_spherical=true` default divides the whole table by its own raw spherical value — computed independently via `bisect_delta_coll(0,0,…)`, not assumed to be `T[1,1]` — so the returned table has $T(0,0) = 1$ exactly. Set `normalize_spherical=false` only to inspect the raw, un-renormalized output.
 
@@ -645,12 +643,11 @@ set except as noted):
 - `verbose_memory = false` — print live/peak memory (`compute_pp` uses `verbose` instead).
 
 **The barrier argument.** `barrier` is any `AbstractBarrier`, applied uniformly by all three
-methods. Concrete types in `Barrier.jl`: `ConstantBarrier` (fixed $\delta_c = 1.686$),
+methods. Concrete types in `Barrier.jl`: `ConstantBarrier` (fixed $\Delta_c = 1.686$),
 `STBarrier` (Sheth–Tormen moving barrier), `DiffusingBarrier(D_B=0.41)` (Maggiore–Riotto
 per-cell stochastic barrier), `DeformationBarrier` (Sandvik ellipsoidal eigenvalue
 criterion), `ESPTauBarrier` (trace-free shear-scalar criterion), and `ODETableBarrier`
-(BM96 ODE table). The barrier is configured once per run via `setup!(barrier, N, L,
-sigma_arr; to_device)`, re-initialized per realization via `reset!(barrier, r, seed)`, and
+(BM96 ODE table). The barrier is configured once per run via `setup!(barrier, N, L,sigma_arr; to_device)`, re-initialized per realization via `reset!(barrier, r, seed)`, and
 queried per scale via `compute_step!` / `compute_threshold!`.
 
 **The generator callable.** `generator` must be callable as
@@ -747,10 +744,9 @@ mass function $N(>M,z) = \mathrm{ps\_factor}\,\bar\rho_m\,f(>M,z)/M$. The exceed
 fraction $f$ itself is stored *raw* (un-multiplied); the factor of 2 is applied at the
 conversion stage.
 
-**Why the factor of 2.** For a Gaussian field, $P(\delta_R > \delta_c) =
-\tfrac12\operatorname{erfc}(\nu/\sqrt2)$ for any filter, so $2\hat f$ reproduces the
-Press–Schechter cumulative fraction $f_\mathrm{PS}(>M) =
-\operatorname{erfc}(\nu/\sqrt2)$ exactly. The factor of 2 is the PS "cloud-in-cloud"
+**Why the factor of 2.** For a Gaussian field, $P(\delta_R > \delta_c(z)) =\tfrac12\operatorname{erfc}(\nu/\sqrt2)$ for any 
+filter, so $2\hat f$ reproduces the Press–Schechter cumulative 
+fraction $f_\mathrm{PS}(>M) = \operatorname{erfc}(\nu/\sqrt2)$ exactly. The factor of 2 is the PS "cloud-in-cloud"
 prescription: it forces the total mass fraction in halos toward 100% as $M\to0$.
 
 **Caveats.**
@@ -825,8 +821,8 @@ trajectory to every cell independently), peak-patch restricts halo candidates to
 density maxima** and assigns each accepted peak its own spherical Lagrangian patch, whose
 radius is the **maximal radius $R_\mathrm{max}$ at which that cell ever cleared the
 barrier** — not the smoothing radius at which the peak was found. This is what is meant by
-"peak-radius" (as opposed to the earlier peak-patch shoreline method). The full
-specification is `FRMF_PR.md`; a concise restatement of steps 1–5 follows.
+"peak-radius" (as opposed to the earlier peak-patch shoreline method). The
+algorithm is specified below (steps a–f).
 
 **Implemented** as `compute_pp(N, L, z, cosmo; kwargs...)` in `PeakPatch.jl`, with a
 scalar `z` only. Extra keyword arguments beyond §7.2: `f_min = 0.2`,
@@ -928,9 +924,8 @@ an exceedance fraction.
   candidates in descending density at their own $R_\mathrm{max}$ is the ordering that
   approximates "largest predicted mass first" (step c).
 
-For the complete peak-radius specification (including the per-variant barrier expressions
-`ConstantBarrier` / `ESPTauBarrier` / `DeformationBarrier` / `ODETableBarrier` and the
-justification of the sub-grid interpolation), see `FRMF_PR.md`.
+The per-variant barrier expressions are given in §5; the barrier is selected via the
+`barrier` keyword (§7.2).
 
 ---
 
@@ -948,8 +943,7 @@ the gravitational potential.
 All generation routines return the Fourier-space field $\hat\delta(\mathbf{k})$ in
 *rfft* layout (ComplexF32, shape $(N/2+1, N, N)$), together with the normalization
 factor `norm_factor = N^{3/2}/L^{3/2}` and the $k$-magnitude grid `k_mag`. The caller
-recovers the real-space field as $\delta(\mathbf{x}) = \mathrm{irfft}[\hat\delta]
-\cdot \mathrm{norm\_factor}$.
+recovers the real-space field as $\delta(\mathbf{x}) = \mathrm{irfft}[\hat\delta]\cdot \mathrm{norm\_factor}$.
 
 ### 8.1 Gaussian field (`generate_field`)
 
@@ -1020,19 +1014,14 @@ $$B_\Phi(k_1,k_2,k_3) = 2f_\mathrm{NL}\left[P_\Phi(k_1)P_\Phi(k_2) + P_\Phi(k_1)
 
 The generation pipeline is:
 
-1. **Gaussian potential** — $\hat\phi_G(\mathbf{k}) = \hat\eta(\mathbf{k})\sqrt{P_\Phi(k)}
-   = \hat\eta(\mathbf{k})\sqrt{P(k)/M(k)^2}$, with $k=0$ zeroed; $\phi_G(\mathbf{x}) =
-   \mathrm{IFFT}[\hat\phi_G]\cdot N^{3/2}/L^{3/2}$.
+1. **Gaussian potential** — $\hat\phi_G(\mathbf{k}) = \hat\eta(\mathbf{k})\sqrt{P_\Phi(k)}= \hat\eta(\mathbf{k})\sqrt{P(k)/M(k)^2}$, with $k=0$ zeroed; $\phi_G(\mathbf{x}) = \mathrm{IFFT}[\hat\phi_G]\cdot N^{3/2}/L^{3/2}$.
 2. **Non-Gaussian correction in real space** —
-   $\Phi_\mathrm{NG}(\mathbf{x}) = \phi_G(\mathbf{x}) + f_\mathrm{NL}[\phi_G^2(\mathbf{x})
-   - \langle\phi_G^2\rangle]$.
+   $\Phi_\mathrm{NG}(\mathbf{x}) = \phi_G(\mathbf{x}) + f_\mathrm{NL} \phi_G^2(\mathbf{x})- \langle\phi_G^2\rangle]$.
 3. **Back to density** —
-   $\hat\delta_\mathrm{NG}(\mathbf{k}) = M(k)\,\mathrm{FFT}[\Phi_\mathrm{NG}](\mathbf{k})/
-   \mathrm{norm}$, with $k=0$ zeroed.
+   $\hat\delta_\mathrm{NG}(\mathbf{k}) = M(k)\,\mathrm{FFT}[\Phi_\mathrm{NG}](\mathbf{k})/    \mathrm{norm}$, with $k=0$ zeroed.
 
 For $f_\mathrm{NL}=0$ the pipeline is **algebraically identical** to the Gaussian
-`generate_field`: $\Phi_\mathrm{NG}=\phi_G$, and $M(k)\hat\phi_G(k) =
-M(k)\sqrt{P(k)/M(k)^2}\,\hat\eta(k) = \sqrt{P(k)}\,\hat\eta(k)$.
+`generate_field`: $\Phi_\mathrm{NG}=\phi_G$, and $M(k)\hat\phi_G(k) = M(k)\sqrt{P(k)/M(k)^2}\,\hat\eta(k) = \sqrt{P(k)}\,\hat\eta(k)$.
 
 The `anti` keyword flips **only the linear part** (§8.6):
 
@@ -1059,14 +1048,10 @@ The full pipeline is:
 
 1. $\phi_G(\mathbf{x})$ with spectrum $P_\Phi = P/M^2$ (as in §8.3 step 1).
 2. $\widehat{\phi_G^2}(\mathbf{k}) = \mathrm{FFT}[\phi_G^2(\mathbf{x})]$.
-3. $\hat\phi_\mathrm{corr}(\mathbf{k}) = F(k)\,\widehat{\phi_G^2}(\mathbf{k})$, with
-   $k=0$ zeroed.
-4. $\phi_\mathrm{corr}(\mathbf{x}) = \mathrm{IFFT}[\hat\phi_\mathrm{corr}]
-   - \langle\phi_\mathrm{corr}\rangle$ (subtract the mean).
-5. $\Phi_\mathrm{NG}(\mathbf{x}) = (\pm)\,\phi_G(\mathbf{x}) + \phi_\mathrm{corr}(\mathbf{x})$;
-   `anti=true` flips only $\phi_G$.
-6. $\hat\delta_\mathrm{NG}(\mathbf{k}) = M(k)\,\mathrm{FFT}[\Phi_\mathrm{NG}](\mathbf{k})/
-   \mathrm{norm\_factor}$.
+3. $\hat\phi_\mathrm{corr}(\mathbf{k}) = F(k)\,\widehat{\phi_G^2}(\mathbf{k})$, with $k=0$ zeroed.
+4. $\phi_\mathrm{corr}(\mathbf{x}) = \mathrm{IFFT}[\hat\phi_\mathrm{corr}]   - \langle\phi_\mathrm{corr}\rangle$ (subtract the mean).
+5. $\Phi_\mathrm{NG}(\mathbf{x}) = (\pm)\,\phi_G(\mathbf{x}) + \phi_\mathrm{corr}(\mathbf{x})$;   `anti=true` flips only $\phi_G$.
+6. $\hat\delta_\mathrm{NG}(\mathbf{k}) = M(k)\,\mathrm{FFT}[\Phi_\mathrm{NG}](\mathbf{k})/   \mathrm{norm\_factor}$.
 
 $F(k)$ is an arbitrary callable $F : k \mapsto \mathbb{R}$ with $k$ in
 $h\,\mathrm{Mpc}^{-1}$, evaluated on the 3-D magnitude grid. For a **constant**
@@ -1093,10 +1078,8 @@ because `irfft` on the $2N$ grid divides by $(2N)^3 = 8N^3$ (hence the $8\times$
 $1/8$ on the way back). Zero-padding leaves the box size — and therefore every
 retained mode's $k$ — unchanged, so $F(k)$ applied after truncation is exact.
 
-**Cost caveat** — padding holds several $(2N)^3$ arrays: $8\times$ memory and $\sim
-8\times$ compute for the correction step. At $N=768$ this is $\sim60$ GiB and at
-$N=1024$ it is $\sim128$ GiB, which does not fit in 124 GB of RAM. Only step 2 needs
-padding: the linear $\phi_G$ is band-limited to the $N$-grid by construction.
+**Cost caveat** — padding holds several $(2N)^3$ arrays: $8\times$ memory and $\sim 8\times$ compute for the correction step. At $N=768$ this is $\sim60$ GiB and at
+$N=1024$ it is $\sim128$ GiB. Only step 2 needs padding: the linear $\phi_G$ is band-limited to the $N$-grid by construction.
 
 **Aliasing magnitude caveat** — for typical parameters ($|f_\mathrm{NL}| \lesssim 100$,
 $N \geq 256$) the aliasing error in the power spectrum at $z=0$ is $<0.1\%$ and can
@@ -1119,8 +1102,7 @@ $$\Phi^+(\mathbf{x}) = \phi_G(\mathbf{x}) + f_\mathrm{NL}[\phi_G^2 - \langle\phi
 \qquad
 \Phi^-(\mathbf{x}) = -\phi_G(\mathbf{x}) + f_\mathrm{NL}[\phi_G^2 - \langle\phi_G^2\rangle].$$
 
-For running $F(k)$, $\hat\phi_\mathrm{corr}^\pm(\mathbf{k}) = F(k)\,\widehat{(\phi_G^\pm)^2}
-(\mathbf{k})$ is identical for both members.
+For running $F(k)$, $\hat\phi_\mathrm{corr}^\pm(\mathbf{k}) = F(k)\,\widehat{(\phi_G^\pm)^2}(\mathbf{k})$ is identical for both members.
 
 Two properties make pairing valuable:
 
@@ -1192,8 +1174,7 @@ The ratio of non-Gaussian to Gaussian abundance, $R(M,z) = n_\mathrm{NG}/n_\math
 is predicted in three approximations. Each uses $S_3$ and $dS_3/d\ln\sigma_M$ from §9.1,
 and $\sigma_M = \sigma_R$ at $R = (3M/4\pi\bar\rho_m)^{1/3}$.
 
-**`ratio_lv` — LoVerde et al. (2008) Edgeworth expansion.** With $\tilde\delta_c =
-\sqrt{q}\,\delta_c(z)$ and $\nu = \tilde\delta_c/\sigma_M$:
+**`ratio_lv` — LoVerde et al. (2008) Edgeworth expansion.** With $\tilde\delta_c =\sqrt{q}\,\delta_c(z)$ and $\nu = \tilde\delta_c/\sigma_M$:
 
 $$R_\mathrm{LV}(M,z) = 1 + \frac{\sigma_M^2}{6\,\tilde\delta_c}
 \left[S_3\left(\nu^4 - 2\nu^2 - 1\right) + \frac{dS_3}{d\ln\sigma_M}\left(\nu^2 - 1\right)\right].$$
@@ -1216,14 +1197,14 @@ $R_\mathrm{MVJ}\to 1$.
 **`ratio_grossi` — Grossi et al. (2007) all-orders integral.** Resums $S_3\sigma$ to all
 orders, preferred for large positive $f_\mathrm{NL}$ where the Edgeworth series fails:
 
-$$P_\mathrm{NG}(>\delta_c) = \frac12 - \frac1\pi\int_0^\infty
+$$P_\mathrm{NG}(>\delta_c(z)) = \frac12 - \frac1\pi\int_0^\infty
 \frac{e^{-t^2/2}}{t}\sin\!\left(\nu t + \frac{S_3\sigma_M}{6}\,t^3\right)dt,
 \qquad P_G = \frac12\,\mathrm{erfc}\!\left(\frac{\nu}{\sqrt2}\right),$$
 
 with $\nu = \delta_c(z)/\sigma_M$ (no $q$ factor), and $R = P_\mathrm{NG}/P_G$.
 
 **The $q$ fudge factor.** $q$ is a halo-model fudge factor that rescales the collapse
-threshold $\delta_c \to \sqrt{q}\,\delta_c$, calibrated against N-body simulations. The
+threshold $\delta_c(z) \to \sqrt{q}\,\delta_c(z)$, calibrated against N-body simulations. The
 defaults are $q = 0.9$ for `ratio_lv` and $q = 1.5$ for `ratio_mvj`; the literature
 values are $q = 1.5$ (Baldi et al. 2024, NG$\pm10^3$ and NG$+10^4$), $q = 4$ (NG$-10^4$),
 and $q = 0.75$ (MVJ) / $q = 0.90$ (LV) from Wagner & Verde (2011) for the local shape.
@@ -1507,12 +1488,12 @@ finished z=0 threshold.
 (`GridField.compute_delta_ell!`, `Barrier.DeformationBarrier`), the corrected
 condition is
 
-$$\delta_R(\mathbf{x}) > \frac{\delta_c}{D(z)}\left[1 + 0.2809\,\big(D(z)(\lambda_2-\lambda_1)\big)^{1.3557} + 0.070\,\big(D(z)(2\lambda_3-\lambda_2-\lambda_1)\big)^{1.41205}\right],$$
+$$\delta_R(\mathbf{x}) > \frac{\Delta_c}{D(z)}\left[1 + 0.2809\,\big(D(z)(\lambda_2-\lambda_1)\big)^{1.3557} + 0.070\,\big(D(z)(2\lambda_3-\lambda_2-\lambda_1)\big)^{1.41205}\right],$$
 
 whereas the naive form (an earlier bug, fixed 2026-08-24) divided the whole
 z=0 bracket by $D(z)$:
 
-$$\delta_\mathrm{ell}^{\mathrm{naive}} = \frac{\delta_c}{D(z)}\left[1 + 0.2809\,(\lambda_2-\lambda_1)^{1.3557} + 0.070\,(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right].$$
+$$\delta_\mathrm{ell}^{\mathrm{naive}} = \frac{\Delta_c}{D(z)}\left[1 + 0.2809\,(\lambda_2-\lambda_1)^{1.3557} + 0.070\,(2\lambda_3-\lambda_2-\lambda_1)^{1.41205}\right].$$
 
 The two coincide only at $z=0$. At $z>0$ the naive form inflates the shape
 correction by $D(z)^{-\alpha_2}$ instead of the correct $D(z)^{+(\alpha_2-1)}$,
@@ -1523,7 +1504,7 @@ and the collapse threshold is a fixed function of the physical shape at the
 epoch probed (EdS self-similarity), so the fractional power must act on the
 physical value. The same correction applies to the ODE-table reduction
 (`compute_delta_ell_e2!`, `Barrier.ODETableBarrier`), where $u,s$ already carry
-$D(z)$: $u = D(z)(\lambda_2-\lambda_1)/\delta_c$, $s = D(z)(2\lambda_3-\lambda_2-\lambda_1)/\delta_c$.
+$D(z)$: $u = D(z)(\lambda_2-\lambda_1)/\Delta_c$, $s = D(z)(2\lambda_3-\lambda_2-\lambda_1)/\Delta_c$.
 
 **ESPτ shear term carries *no* $D(z)$.** For `GridField.compute_esptau_threshold!`
 (`Barrier.ESPTauBarrier`) the barrier is
@@ -1574,11 +1555,11 @@ exactly by construction.
 
 **Caveat.** Using the *raw* (un-normalized) table for `ODETableBarrier` would
 give it a spurious $\sim5\%$ "easier to collapse" bias relative to every other
-method, even for perfectly round cells. The renormalization also matters for the
-table-bisection lower bracket: $\delta_c=1.686$ is already inside the collapsed
-region for near-spherical shapes, so `EllipsoidalCollapse.bisect_delta_coll`
-must expand its lower bracket downward rather than assume $\delta_c$ is a safe
-non-collapsed bound.
+method, even for perfectly round cells. However, experiments (see the code paper) have 
+shown that if we try to fit the `factor` parameter of the `ODETableBarrier` by comparing with 
+simulations, `factor=0.95` gives the best match. So the choice of what to use - the 
+theoretically consistent barrier with `factor=1.0`, or the raw elliptical collapse restored by
+`factor=0.95` is up to the user.
 
 ### 12.4 NG signal dilution in the diffusing barrier
 
@@ -1599,7 +1580,7 @@ walk $B[\mathbf{x}] \mathrel{+}= \sqrt{2D_B\,\Delta s}\,\zeta$ with $D_B=0.41$
 suppresses the PNG exponential by a factor of $\sim4$ *in the exponent* relative
 to a constant barrier, so the NG/G ratio collapses toward 1 whenever the bare
 effect is $\lesssim 1$. The diffusing barrier is therefore useful for testing the
-Gaussian HMF with the $\sqrt a\,\delta_c$ substitution, but **not** for
+Gaussian HMF with the $\sqrt a\,\delta_c(z)$ substitution, but **not** for
 measuring $n_\mathrm{NG}/n_G$; as $D_B\to0$ ($a\to1$) it recovers the constant
 barrier, consistent with the observed behaviour.
 
@@ -1631,49 +1612,7 @@ clean amplitude factor). `factor=1.0` is unaffected either way. Pinned by the
 "factor purity" invariant (§13.2): `got/ref == f` exactly in every cell at every
 redshift.
 
-### 12.6 Tabulated power spectrum
-
-**Physical point.** FRMF defaults to the analytic BBKS transfer function, but
-the N-body simulations use a tabulated $P(k)$ (`results/Planck_z99.dat`), and
-FRMF can read it via `with_pk_table(planck2015(), load_pk_table("results/Planck_z99.dat"))`.
-Every spectrum consumer routes through `power_spectrum_unnorm`, so attaching a
-`PkTable` switches `sigma_R`, `normalize_amplitude`, field generation, and
-`poisson_kernel` together.
-
-**Only the shape is used.** `normalize_amplitude` rescales the amplitude to
-$\sigma_8$ regardless, so the table's absolute amplitude is irrelevant — which
-is also why a $z=99$ table is fine for a $z=0$ spectrum (linear growth is
-scale-independent).
-
-**Units.** `Planck_z99.dat` has $k$ in $h\,\mathrm{Mpc}^{-1}$ and $P$ in
-$(h^{-1}\,\mathrm{Mpc})^3$ — FRMF's native units, no conversion. Header line
-`# nrows n_s_primordial n_high`, then two columns `k P(k)`; interpolation is
-linear in log-log, and outside the tabulated range the spectrum continues as a
-power law, $k^{n_s^\mathrm{prim}}$ below the first row and $k^{n_\mathrm{high}}$
-above the last (both indices from the header, not from `CosmologyParams`). This
-was verified three independent ways (BAO spacing, turnover position, amplitude
-grown from $z=99$); a factor-$h$ error would corrupt everything silently.
-
-**σ₈ caveat.** The file's own amplitude grown from $z=99$ gives
-$\sigma_8(z=0)=0.8417$ against Planck's 0.834 — a 0.9% gap, which is $\sim3\%$
-in $n(M)$ at $10^{13}$ and $\sim10\%$ at $10^{14}\,h^{-1}M_\odot$, comparable to
-the discrepancies under investigation. Whichever normalization the IC code used
-is the one FRMF comparison runs must adopt; measure it rather than assume it.
-
-**Hybrid-IC artifact.** The existing Baldi/Stahl simulations were seeded from
-ICs deconvolved with BBKS (`ng_whitenoise` before tables existed), then
-Ginnungagap re-applied the *tabulated* spectrum, so what they evolved is
-$\hat\delta_\mathrm{NG}(\mathrm{BBKS})\cdot\sqrt{P_\mathrm{tab}/P_\mathrm{BBKS}}$
-— a BBKS-imprinted bispectrum wearing a tabulated power spectrum, not a
-self-consistent PNG field. **Gaussian runs are unaffected** (the two spectra
-cancel exactly, giving a clean tabulated Gaussian field); only the NG runs are
-hybrids. Measured at $N=64$: switching `make_ics.jl` between BBKS and the table
-leaves the Gaussian white noise identical to $9.5\times10^{-7}$ while changing
-the NG white noise by $\sim11\%$ rms. Regenerating the ICs with matching spectra
-(`scripts/make_ics_baldi_tab.jl`, `scripts/make_ics_stahl_tab.jl`) removes the
-artifact; see §11.2.
-
-### 12.7 GPU acceleration
+### 12.6 GPU acceleration
 
 **Physical point / interface.** The smoothing loop, per-cell barrier reductions,
 and reductions can run on GPU by passing `to_device` to `compute_shoreline` /
@@ -1750,7 +1689,7 @@ by physics theme, all run unconditionally except the two GPU testsets:
   rescaling), $\tau\sim\chi(5)$ normalization for Gaussian ICs,
   `ESPTauBarrier` in `compute_shoreline`.
 - **Redshift-dependence of nonlinear barriers.** Dz placement (correct vs naive
-  forms must differ; spherical limit still $\delta_c/Dz$), the
+  forms must differ; spherical limit still $\Delta_c/Dz$), the
   `compute_step!`/`compute_threshold!` contract, vector-z vs scalar-z
   consistency for shear barriers.
 - **Ellipsoidal collapse.** `t_e2_fit` accuracy vs the true ODE, spherical
@@ -1788,11 +1727,11 @@ Each entry lists the invariant and what it catches.
   and self-energy normalization errors.
 - **Spherical limits.** For a spherical cell both Sandvik and ESPτ corrections
   vanish and the ODE-table fit gives $T=1$, so every barrier reduces to
-  $\delta_c$ (or $\delta_c/Dz$) independent of the common eigenvalue. **Catches**
+  $\Delta_c$ (or $\Delta_c/Dz$) independent of the common eigenvalue. **Catches**
   sign/ordering errors that would make a round cell look aspherical.
 - **Dz placement.** The corrected z-dependent threshold must *not* equal the
   naive whole-array $/Dz$ rescaling (`@test !(thr_correct ≈ thr_naive)`), while
-  the spherical limit still reduces to $\delta_c/Dz$. **Catches** a regression
+  the spherical limit still reduces to $\Delta_c/Dz$. **Catches** a regression
   of the 2026-08-24 redshift fix back to the old (physically wrong) behaviour.
 - **Paired cancellation.** Gaussian paired realizations give $S_3=0$ *exactly*
   per pair (because $\delta^-=-\delta^+$), while PNG survives pairing
@@ -1862,9 +1801,9 @@ skip (an `isfile` guard there would silently drop the assertions).
 | $\delta_\mathrm{ell}$ | Asphericity-dependent collapse threshold (Sandvik polynomial or ODE-table form) |
 | $v = \lambda_2-\lambda_1$ | Sandvik oblate shape variable |
 | $w = 2\lambda_3-\lambda_2-\lambda_1$ | Sandvik prolate shape variable |
-| $u = D(z)\,v/\delta_c$ | Dimensionless oblate variable tabulated in $T(u,s)$ |
-| $s = D(z)\,w/\delta_c$ | Dimensionless prolate variable tabulated in $T(u,s)$ |
-| $T(u,s)$ | ODE-table collapse threshold, $\delta_\mathrm{coll}(u,s)/\delta_c$ |
+| $u = D(z)\,v/\Delta_c$ | Dimensionless oblate variable tabulated in $T(u,s)$ |
+| $s = D(z)\,w/\Delta_c$ | Dimensionless prolate variable tabulated in $T(u,s)$ |
+| $T(u,s)$ | ODE-table collapse threshold, $\delta_\mathrm{coll}(u,s)/\Delta_c$ |
 | $b_i$, $b_i'=b_i-2/3$ | Ellipsoid self-energy integrals (Carlson $R_D$); $\sum_i b_i=2$ exactly |
 | $e_v$ | Shear ellipticity, $(v+w)/(4F_\mathrm{pk})$ or $(\lambda_3-\lambda_1)/(2\delta_R)$ |
 | $p_v$ | Prolateness, $(w-3v)/(4F_\mathrm{pk})$ or $(\lambda_3+\lambda_1-2\lambda_2)/(2\delta_R)$ |
