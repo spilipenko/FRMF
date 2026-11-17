@@ -20,3 +20,7 @@
 
 # Exploration / analysis scratch area -- deliberately NOT tracked in the main repo
 /exploration/
+
+# AI-agent context file -- local-only (contains machine access details), not part of the repo
+/CLAUDE.md
+/.claude/

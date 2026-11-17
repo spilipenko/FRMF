@@ -7,7 +7,7 @@
 # through averaging instead of resolution.
 #
 # Why a new script rather than editing the original IC generator: that file is the record of
-# how the EXISTING (BBKS, N=512, paired) simulations were made, and is referenced from CLAUDE.md.
+# how the EXISTING (BBKS, N=512, paired) simulations were made.
 #
 # What changed, and why this re-run exists
 # ----------------------------------------

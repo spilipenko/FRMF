@@ -12,7 +12,7 @@ letter-based "Method A/E2/P4/..." scheme is being dropped entirely.
 | `compute_frmf(N,L,z,c; shoreline=true, barrier=B)` | `compute_shoreline(N,L,z,c; barrier=B)` | "Methods B / D / E / E2" |
 | `compute_pp(...)` — peak-patch, claims the **smoothing** radius | *(removed)* | "Methods P1–P4"; superseded by peak-radius |
 | `compute_pr(...)` — peak-radius, claims each peak's maximal `Rmax` | `compute_pp(...)` | "Methods PR1–PR4" |
-| `compute_pp_bm96(...)`, `shell_table`, `bin_catalog` | *(removed)* | refuted rewrite; see `PEAKPATCH_BM96_PLAN.md` |
+| `compute_pp_bm96(...)`, `shell_table`, `bin_catalog` | *(removed)* | refuted rewrite |
 
 The `shoreline` kwarg disappears (the two paths become two functions).
 

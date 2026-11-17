@@ -1572,8 +1572,8 @@ end
 end
 
 @testset "compute_pp GPU (to_device=CuArray)" begin
-    # CUDA is not a project dependency (loaded from the user's global environment, per
-    # CLAUDE.md); skip gracefully on machines without a functional CUDA GPU rather than
+    # CUDA is not a project dependency (loaded from the user's global environment);
+    # skip gracefully on machines without a functional CUDA GPU rather than
     # failing. On a CUDA machine this verifies compute_pp's to_device wiring end-to-end for
     # P1/P2/P3: the GPU path (smoothing + barrier tensor computation on device, downloaded
     # to CPU once per R step for the peak-scan/patch-claim) must reproduce the CPU path's

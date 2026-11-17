@@ -6,7 +6,7 @@
 #   stahl_tab_fnl_step_m600       make_fnl_step(-600.0), the Stahl et al. 2404.03244 step model
 #
 # Why a new script rather than reusing the original IC generator: that file records how the
-# EXISTING Stahl simulations were made and is referenced from CLAUDE.md, and it has the flaw
+# EXISTING Stahl simulations were made, and it has the flaw
 # this script exists to avoid.
 #
 # The flaw, and the fix
@@ -24,7 +24,7 @@
 #
 # Seeds are shared between the two variants (1..NSEED, unpaired), so the Gaussian run is the
 # matched denominator for the NG one and large-scale modes cancel in n_NG/n_G -- the comparison
-# methodology CLAUDE.md requires.
+# methodology FRMF uses throughout.
 #
 # Zero-padding
 # ------------
