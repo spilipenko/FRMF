@@ -44,8 +44,8 @@ Gaussian mass function, PINOCCHIO / N-body
   -1e4        2.472   2.607   1.825   1.070
 
 PINOCCHIO reproduces the Gaussian mass function to 2% at z=0 and 2% at z=1.5 -- its usual
-accuracy -- but overpredicts by 20% at z=3 and 47% at z=5. For comparison PR4(0.95) gives 1.033
-at z=5 and 0.978 at z=0 on the same bins.
+accuracy -- but overpredicts by 20% at z=3 and 47% at z=5. For comparison the peak-radius
+ODE-table method (pp x odetable) gives 0.67 at z=5 and 0.95 at z=0 on the same bins.
 
 Non-Gaussian response, (method response)/(simulated response), paired per seed
 --------------------------------------------------------------------------
@@ -73,14 +73,18 @@ response by about a factor two in ln.
 Where PINOCCHIO sits among the methods
 --------------------------------------------------------------------------
 Mean |ln(method/simulation)| of the response at z1 (lower is better; PINOCCHIO covers only the
-two Baldi variants, so the MEAN is used rather than a sum, which would flatter it):
-  D 0.126 | P1 0.195 | PR4(0.95) 0.197 | E2(0.84) 0.210 | A 0.234 | PR3 0.237 | B 0.249 |
-  PR4 0.251 | PR1 0.281 | PR2 0.318 | LV 0.394 | E 0.536 | PINOCCHIO 0.550 | E2 0.618 |
-  Grossi 0.629 | D+D 1.580 | MVJ 3.896
+two Baldi variants, so the MEAN is used rather than a sum, which would flatter it). The FRMF
+side is now the 3 x 6 grid (see README_ratio.txt for the full table):
 
-PINOCCHIO is mid-table, close to Method E and the Grossi formula, and well behind PR4(0.95).
-It is ~100x faster than the N-body end to end, which is its purpose; for the non-Gaussian
-response at these |f_NL| it is not competitive with the peak-radius methods.
+  pp_deformation 0.237 | shoreline_constant 0.249 | pp_odetable 0.251 | pp_constant 0.281 |
+  pp_esptau 0.318 | LV 0.394 | pp_st 0.421 | exceedance_deformation 0.513 |
+  shoreline_deformation 0.536 | PINOCCHIO 0.550 | exceedance_odetable 0.596 |
+  shoreline_odetable 0.618 | Grossi 0.629 | exceedance_esptau 0.735 | shoreline_esptau 0.753 |
+  exceedance_diffusing 0.957 | shoreline_diffusing 1.580 | pp_diffusing 1.703 | MVJ 3.896
+
+PINOCCHIO is mid-table, close to the shoreline deformation method and the Grossi formula, and
+well behind the peak-radius methods. It is ~100x faster than the N-body end to end, which is its
+purpose; for the non-Gaussian response at these |f_NL| it is not competitive with peak-radius.
 
 Caveats
 --------------------------------------------------------------------------
