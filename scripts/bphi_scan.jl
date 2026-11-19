@@ -1,17 +1,13 @@
 # scripts/bphi_scan.jl
-# Measure b_phi = dln n / dln sigma_8 for every FRMF method, on the Baldi variants.
+# Measure b_phi = dln n / dln sigma_8 for every method x barrier (3 x 6), on the Baldi variants.
 #
 # Definition: Desjacques, Jeong & Schmidt 1711.06745 Eq. (1.3),
 #     b_phi = 2 dln n_h / dln A_s = dln n_h / dln sigma_8
 # and Eq. (1.5) relates it to the Lagrangian bias, b_phi = b_1^L * delta_c.
 #
-# Why this discriminates our barriers. That paper's central claim (their Sec. 3.1, Eq. 3.10) is
-# that the consistency relation holds if and only if the collapse barrier carries no EXPLICIT
-# sigma_8 dependence. Sorting our methods on that criterion:
-#   should satisfy : B, PR1 (constant barrier); E, PR3 (Sandvik); E2, PR4, PR4(0.95)
-#                    (ODE table) -- these depend on the density and tidal shear only
-#   should violate : D (B_ST depends on sigma_R), D+D (scatter ~ sqrt(D_B) sigma_R),
-#                    PR2 (ESP-tau: B = delta_c + beta~ sigma_0 tau)
+# The grid matches scripts/total_comparison.jl: methods exceedance / shoreline / pp crossed with
+# barriers constant / st / diffusing / deformation / esptau / odetable. See the Barrier
+# docstrings (and analyze_bphi.jl) for which barriers carry explicit sigma_8 dependence.
 #
 # IMPORTANT for the non-Gaussian variants: sigma_8 is changed by rebuilding the field through
 # generate_fk_field at the new amplitude, NOT by rescaling an existing field. The physical
@@ -24,7 +20,7 @@
 #
 # Usage:
 #   julia --project=. scripts/bphi_scan.jl --status
-#   julia --project=. scripts/bphi_scan.jl --unit <variant>:<dln>:<method>:<iz>
+#   julia --project=. scripts/bphi_scan.jl --unit <variant>:<dln>:<combo>:<iz>
 #   bash scripts/run_bphi_scan.sh
 
 using Printf, Statistics, HDF5
@@ -45,15 +41,14 @@ const NREAL   = parse(Int, get(ENV, "FRMF_BP_NREAL", "4"))
 const ZS      = [4.99898, 2.99992, 1.49935, 0.0]
 const ICS     = ["gaussian", "p1e4", "m1e4"]
 
-const FRMF_M = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_M  = ["PR1", "PR2", "PR3", "PR4", "PR4f095"]
-isfrmf(m) = m in FRMF_M
+const BARRIERS     = ["constant", "st", "diffusing", "deformation", "esptau", "odetable"]
+const FRMF_METHODS = ["exceedance", "shoreline"]
+const CAT_METHODS  = ["pp"]
+const COMBOS = [m * "_" * b for m in vcat(FRMF_METHODS, CAT_METHODS) for b in BARRIERS]
+isfrmf_combo(c) = any(m -> startswith(c, m * "_"), FRMF_METHODS)
 
-# main ladder: +-0.05 for every variant and method.
+# main ladder: +-0.05 for every variant and combo.
 const DMAIN = [-0.05, 0.05]
-# convergence sub-study: the headline method on the Gaussian variant only, several steps, so the
-# step choice is validated against data rather than assumed.
-const DCONV = [-0.20, -0.10, -0.02, 0.02, 0.10, 0.20]
 
 const TABLE = load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat"))
 function cosmo_for(dln)
@@ -68,52 +63,55 @@ function generator_for(ic, cosmo, A)
     return (N,L,Aa,c; seed=42, anti=false) -> generate_fk_field(N,L,Aa,c,F; seed=seed, zero_pad=false)
 end
 
+function barrier_for(name::String)
+    name == "constant"    && return ConstantBarrier()
+    name == "st"          && return STBarrier()
+    name == "diffusing"   && return DiffusingBarrier()
+    name == "deformation" && return DeformationBarrier(1.0)
+    name == "esptau"      && return ESPTauBarrier()
+    name == "odetable"    && return ODETableBarrier(1.0)
+    error("unknown barrier $name")
+end
+
 dtag(d) = replace(@sprintf("%+.2f", d), "." => "p", "+" => "P", "-" => "M")
-unitname(ic, d, m, iz) = "$(ic)_$(dtag(d))_$(m)_z$(iz).h5"
+unitname(ic, d, combo, iz) = "$(ic)_$(dtag(d))_$(combo)_z$(iz).h5"
 function allunits()
     u = Tuple{String,Float64,String,Int}[]
-    for ic in ICS, d in DMAIN, m in vcat(FRMF_M, CAT_M)
-        if isfrmf(m); push!(u, (ic, d, m, 0))
-        else; for iz in 1:length(ZS); push!(u, (ic, d, m, iz)); end; end
-    end
-    for d in DCONV, iz in 1:length(ZS)      # convergence: gaussian x PR4f095 only
-        push!(u, ("gaussian", d, "PR4f095", iz))
+    for ic in ICS, d in DMAIN, combo in COMBOS
+        if isfrmf_combo(combo); push!(u, (ic, d, combo, 0))
+        else; for iz in 1:length(ZS); push!(u, (ic, d, combo, iz)); end; end
     end
     u
 end
 isdone(u) = isfile(joinpath(PARTDIR, unitname(u...)))
 
-function run_unit(ic, d, m, iz)
+function run_unit(ic, d, combo, iz)
     mkpath(PARTDIR)
-    out = joinpath(PARTDIR, unitname(ic, d, m, iz))
+    out = joinpath(PARTDIR, unitname(ic, d, combo, iz))
     isfile(out) && (println("already done: ", basename(out)); return)
     cosmo = cosmo_for(d); A = normalize_amplitude(cosmo)
     gen = generator_for(ic, cosmo, A)
+    method, barrier = String.(split(combo, "_", limit=2))
+    b = barrier_for(barrier)
     kw = (n_R=N_R, Nreal=NREAL, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
-    @printf("unit %s dln=%+.2f (sigma8=%.5f) %s iz=%d\n", ic, d, cosmo.sigma8, m, iz); flush(stdout)
-    t = @elapsed r = if m == "A"
-        compute_exceedance(N_GRID, L_BOX, ZS, cosmo; kw...)
-    elseif m == "B";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ConstantBarrier(), kw...)
-    elseif m == "D";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=STBarrier(), kw...)
-    elseif m == "DD";    compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=DiffusingBarrier(), kw...)
-    elseif m == "E";     compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=DeformationBarrier(1.0), kw...)
-    elseif m == "E2";    compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(1.0), kw...)
-    elseif m == "E2mod"; compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=ODETableBarrier(0.84), kw...)
+    @printf("unit %s dln=%+.2f (sigma8=%.5f) %s iz=%d\n", ic, d, cosmo.sigma8, combo, iz); flush(stdout)
+    t = @elapsed r = if method == "exceedance"
+        compute_exceedance(N_GRID, L_BOX, ZS, cosmo; barrier=b, kw...)
+    elseif method == "shoreline"
+        compute_shoreline(N_GRID, L_BOX, ZS, cosmo; barrier=b, kw...)
     else
-        b = m == "PR1" ? ConstantBarrier() : m == "PR2" ? ESPTauBarrier() :
-            m == "PR3" ? DeformationBarrier(1.0) : m == "PR4" ? ODETableBarrier(1.0) :
-                         ODETableBarrier(0.95)
         compute_pp(N_GRID, L_BOX, ZS[iz], cosmo; barrier=b, radius_mode=:rmax,
                    interpolate=true, kw...)
     end
-    nmat = isfrmf(m) ? r.n : reshape(r.n, :, 1)
-    zvec = isfrmf(m) ? ZS : [ZS[iz]]
+    nmat = isfrmf_combo(combo) ? r.n : reshape(r.n, :, 1)
+    zvec = isfrmf_combo(combo) ? ZS : [ZS[iz]]
     @printf("  done in %.0f s\n", t); flush(stdout)
     tmp = out * ".tmp"
     h5open(tmp, "w") do f
         f["M"] = r.M; f["n"] = nmat; f["z"] = zvec
         at = HDF5.attributes(f)
-        at["ic"]=ic; at["dln_sigma8"]=d; at["sigma8"]=cosmo.sigma8; at["method"]=m; at["iz"]=iz
+        at["ic"]=ic; at["dln_sigma8"]=d; at["sigma8"]=cosmo.sigma8
+        at["method"]=method; at["barrier"]=barrier; at["combo"]=combo; at["iz"]=iz
         at["N"]=N_GRID; at["L"]=L_BOX; at["Nreal"]=NREAL; at["n_R"]=N_R; at["seconds"]=t
     end
     mv(tmp, out; force=true)
@@ -126,7 +124,7 @@ if isempty(ARGS) || ARGS[1] == "--status"
     for u in us; isdone(u) || @printf("  todo %s:%.2f:%s:%d\n", u[1], u[2], u[3], u[4]); end
     d == length(us) && println("ALL_UNITS_DONE")
 elseif ARGS[1] == "--unit"
-    p = split(ARGS[2], ":"); length(p) == 4 || error("spec <ic>:<dln>:<method>:<iz>")
+    p = split(ARGS[2], ":"); length(p) == 4 || error("unit spec <ic>:<dln>:<combo>:<iz>")
     run_unit(String(p[1]), parse(Float64, p[2]), String(p[3]), parse(Int, p[4]))
 else
     error("unknown mode $(ARGS[1])")

@@ -1,19 +1,18 @@
 # scripts/total_comparison.jl
-# All FRMF methods against all current simulation sets, on a single consistent footing.
+# All 3 methods x 6 barriers against all current simulation sets, on one consistent footing.
 #
-# Methods (11). The first seven go through compute_shoreline (or compute_exceedance for A),
-# which take a VECTOR of redshifts and so cover every z of a set in one pass (the expensive
-# per-scale tensor is computed once per realization and reused across z). The last four are
-# catalogue methods (compute_pp, peak-radius) and need one pass per z.
+# The 3 x 6 grid. Every combination of method and barrier is a valid FRMF estimator:
 #
-#   A        exceedance,  constant barrier          compute_exceedance()
-#   B        shoreline,   constant barrier          ConstantBarrier()
-#   D        shoreline,   ST moving barrier         STBarrier()
-#   DD       shoreline,   diffusing barrier         DiffusingBarrier()        (D_B = 0.41)
-#   E        shoreline,   Sandvik deformation       DeformationBarrier(1.0)
-#   E2       shoreline,   BM96 ODE table            ODETableBarrier(1.0)
-#   E2mod    shoreline,   BM96 ODE table rescaled   ODETableBarrier(0.84)
-#   PR1..PR4 peak-radius, constant/ESPtau/Sandvik/ODE-table   compute_pp (Rmax interpolated)
+#   methods  exceedance   compute_exceedance (Press-Schechter cloud-in-cloud x2)
+#            shoreline    compute_shoreline  (first-upcrossing)
+#            pp           compute_pp         (peak-radius, Rmax interpolated)
+#   barriers constant, st, diffusing, deformation, esptau, odetable
+#            (ConstantBarrier / STBarrier / DiffusingBarrier / DeformationBarrier /
+#             ESPTauBarrier / ODETableBarrier)
+#
+# exceedance and shoreline take a VECTOR of redshifts and cover every z of a set in one pass
+# (the expensive per-scale tensor is computed once per realization and reused across z); pp is
+# a catalogue method and needs one pass per z.
 #
 # Simulation sets. Each FRMF run matches its set's geometry, seeds and IC model exactly, so the
 # comparison is against the field the simulation actually evolved:
@@ -32,7 +31,7 @@
 #
 # Usage:
 #   julia --project=. scripts/total_comparison.jl --status
-#   julia --project=. scripts/total_comparison.jl --unit baldi:gaussian:E2:0
+#   julia --project=. scripts/total_comparison.jl --unit baldi:gaussian:exceedance_odetable:0
 #   julia --project=. scripts/total_comparison.jl --collect
 #   bash scripts/run_total_comparison.sh          # driver: all missing units, resumable
 
@@ -87,42 +86,47 @@ function generator_for(set::String, ic::String)
 end
 
 # --- methods -------------------------------------------------------------------------------
-const FRMF_METHODS = ["A", "B", "D", "DD", "E", "E2", "E2mod"]
-const CAT_METHODS  = ["PR1", "PR2", "PR3", "PR4"]
-const METHODS = vcat(FRMF_METHODS, CAT_METHODS)
-isfrmf(m) = m in FRMF_METHODS
+const BARRIERS     = ["constant", "st", "diffusing", "deformation", "esptau", "odetable"]
+const FRMF_METHODS = ["exceedance", "shoreline"]            # vector-z, one pass per combo
+const CAT_METHODS  = ["pp"]                                  # per-z catalogue method
+const COMBOS = [m * "_" * b for m in vcat(FRMF_METHODS, CAT_METHODS) for b in BARRIERS]
+isfrmf_combo(c) = any(m -> startswith(c, m * "_"), FRMF_METHODS)
 
-function run_frmf(m, S, gen)
-    kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
-    m == "A"     && return compute_exceedance(N_GRID, S.L, S.z, cosmo; kw...)
-    m == "B"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ConstantBarrier(), kw...)
-    m == "D"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=STBarrier(), kw...)
-    m == "DD"    && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=DiffusingBarrier(), kw...)
-    m == "E"     && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=DeformationBarrier(1.0), kw...)
-    m == "E2"    && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(1.0), kw...)
-    m == "E2mod" && return compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(0.84), kw...)
-    error("unknown frmf method $m")
+function barrier_for(name::String)
+    name == "constant"    && return ConstantBarrier()
+    name == "st"          && return STBarrier()
+    name == "diffusing"   && return DiffusingBarrier()
+    name == "deformation" && return DeformationBarrier(1.0)
+    name == "esptau"      && return ESPTauBarrier()
+    name == "odetable"    && return ODETableBarrier(1.0)
+    error("unknown barrier $name")
 end
 
-function run_cat(m, S, gen, z)
+function run_frmf(method::String, barrier::String, S, gen)
+    b = barrier_for(barrier)
+    kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev,
+          barrier=b)
+    method == "exceedance" && return compute_exceedance(N_GRID, S.L, S.z, cosmo; kw...)
+    method == "shoreline"  && return compute_shoreline(N_GRID, S.L, S.z, cosmo; kw...)
+    error("unknown frmf method $method")
+end
+
+function run_cat(barrier::String, S, gen, z)
+    b = barrier_for(barrier)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
-    pr(b) = compute_pp(N_GRID, S.L, z, cosmo; barrier=b, radius_mode=:rmax, interpolate=true, kw...)
-    m == "PR1" && return pr(ConstantBarrier())
-    m == "PR2" && return pr(ESPTauBarrier())
-    m == "PR3" && return pr(DeformationBarrier(1.0))
-    m == "PR4" && return pr(ODETableBarrier(1.0))
-    error("unknown catalogue method $m")
+    return compute_pp(N_GRID, S.L, z, cosmo; barrier=b, radius_mode=:rmax, interpolate=true,
+                      kw...)
 end
 
 # --- unit bookkeeping ----------------------------------------------------------------------
-unitname(set, ic, m, iz) = "$(set)_$(ic)_$(m)_z$(iz).h5"
+unitname(set, ic, combo, iz) = "$(set)_$(ic)_$(combo)_z$(iz).h5"
 function allunits()
     u = Tuple{String,String,String,Int}[]
     for sn in SETORDER
         S = SETS[sn]
-        for ic in S.ics, m in METHODS
-            if isfrmf(m); push!(u, (sn, ic, m, 0))
-            else; for iz in 1:length(S.z); push!(u, (sn, ic, m, iz)); end
+        for ic in S.ics, combo in COMBOS
+            if isfrmf_combo(combo); push!(u, (sn, ic, combo, 0))
+            else; for iz in 1:length(S.z); push!(u, (sn, ic, combo, iz)); end
             end
         end
     end
@@ -130,23 +134,26 @@ function allunits()
 end
 isdone(u) = isfile(joinpath(PARTDIR, unitname(u...)))
 
-function run_unit(set, ic, m, iz)
+function run_unit(set, ic, combo, iz)
     haskey(SETS, set) || error("unknown set $set")
     S = SETS[set]; mkpath(PARTDIR)
-    out = joinpath(PARTDIR, unitname(set, ic, m, iz))
+    out = joinpath(PARTDIR, unitname(set, ic, combo, iz))
     isfile(out) && (println("already done: ", basename(out)); return)
     gen = generator_for(set, ic)
+    method, barrier = String.(split(combo, "_", limit=2))
     @printf("unit %s/%s/%s iz=%d  (N=%d L=%.0f Nreal=%d n_R=%d, %s)\n",
-            set, ic, m, iz, N_GRID, S.L, S.nreal, N_R, USE_GPU ? "gpu" : "cpu"); flush(stdout)
-    t = @elapsed r = isfrmf(m) ? run_frmf(m, S, gen) : run_cat(m, S, gen, S.z[iz])
-    nmat = isfrmf(m) ? r.n : reshape(r.n, :, 1)
-    zvec = isfrmf(m) ? S.z : [S.z[iz]]
+            set, ic, combo, iz, N_GRID, S.L, S.nreal, N_R, USE_GPU ? "gpu" : "cpu"); flush(stdout)
+    t = @elapsed r = isfrmf_combo(combo) ? run_frmf(method, barrier, S, gen) :
+                                           run_cat(barrier, S, gen, S.z[iz])
+    nmat = isfrmf_combo(combo) ? r.n : reshape(r.n, :, 1)
+    zvec = isfrmf_combo(combo) ? S.z : [S.z[iz]]
     @printf("  done in %.0f s\n", t); flush(stdout)
     tmp = out * ".tmp"
     h5open(tmp, "w") do f
         f["M"] = r.M; f["n"] = nmat; f["z"] = zvec
         at = HDF5.attributes(f)
-        at["set"]=set; at["ic"]=ic; at["method"]=m; at["iz"]=iz
+        at["set"]=set; at["ic"]=ic; at["method"]=method; at["barrier"]=barrier
+        at["combo"]=combo; at["iz"]=iz
         at["N"]=N_GRID; at["L"]=S.L; at["Nreal"]=S.nreal; at["n_R"]=N_R; at["seconds"]=t
         at["dim_order"] = "n[mass, redshift]"
     end
@@ -172,22 +179,23 @@ function do_collect()
         S = SETS[sn]
         out = joinpath(OUTDIR, "frmf_$(sn).h5")
         h5open(out, "w") do f
-            f["z"] = S.z; f["method_tags"] = METHODS; f["ic_tags"] = S.ics
+            f["z"] = S.z; f["method_tags"] = COMBOS; f["ic_tags"] = S.ics
+            f["method_names"] = vcat(FRMF_METHODS, CAT_METHODS); f["barrier_names"] = BARRIERS
             Mref = Float64[]
-            for ic in S.ics, m in METHODS
+            for ic in S.ics, combo in COMBOS
                 nz = length(S.z); acc = fill(NaN, 0, 0)
-                for iz in (isfrmf(m) ? [0] : collect(1:nz))
-                    p = joinpath(PARTDIR, unitname(sn, ic, m, iz)); isfile(p) || continue
+                for iz in (isfrmf_combo(combo) ? [0] : collect(1:nz))
+                    p = joinpath(PARTDIR, unitname(sn, ic, combo, iz)); isfile(p) || continue
                     h5open(p, "r") do g
                         M = read(g["M"]); n = read(g["n"])
                         isempty(Mref) && (Mref = M)
                         isempty(acc) && (acc = fill(NaN, length(M), nz))
-                        if isfrmf(m); acc[:, :] = n else acc[:, iz] = n[:, 1] end
+                        if isfrmf_combo(combo); acc[:, :] = n else acc[:, iz] = n[:, 1] end
                     end
                 end
                 isempty(acc) && continue
                 grp = haskey(f, ic) ? f[ic] : create_group(f, ic)
-                grp["n_$m"] = acc
+                grp["n_$combo"] = acc
             end
             isempty(Mref) || (f["M"] = Mref)
             at = HDF5.attributes(f)
@@ -202,7 +210,7 @@ end
 if isempty(ARGS) || ARGS[1] == "--status"
     do_status()
 elseif ARGS[1] == "--unit"
-    p = split(ARGS[2], ":"); length(p) == 4 || error("unit spec <set>:<ic>:<method>:<iz>")
+    p = split(ARGS[2], ":"); length(p) == 4 || error("unit spec <set>:<ic>:<combo>:<iz>")
     run_unit(String(p[1]), String(p[2]), String(p[3]), parse(Int, p[4]))
 elseif ARGS[1] == "--collect"
     do_collect()
