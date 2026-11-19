@@ -219,6 +219,11 @@ function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
     work_hat   = similar(k_dev, ComplexF32, N÷2+1, N, N)
     delta_R    = similar(k_dev, Float32, N, N, N)
     irfft_plan = _make_irfft_plan(work_hat, N)
+    # DiffusingBarrier's random-walk scratch is CPU-only (its setup! ignores to_device), so
+    # its compute_threshold! returns a CPU array even when delta_R lives on device. Keep one
+    # reusable host buffer for that download, matching compute_pp's delta_R_host staging (a
+    # fresh `Array(delta_R)` per (R, z) would allocate n_R*n_z throwaway N^3 arrays).
+    delta_R_host = to_device === identity ? nothing : Array{Float32}(undef, N, N, N)
 
     # setup! allocates any scratch arrays the barrier needs; called once per run.
     # to_device is forwarded so DeformationBarrier/ODETableBarrier/ESPTauBarrier's
@@ -255,6 +260,11 @@ function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                                            growth_factor(z_arr[j], cosmo))
                 if thr_z isa Real
                     out[j] = exceedance_fraction(delta_R, Float64(thr_z))
+                elseif thr_z isa Array{Float32,3} && delta_R_host !== nothing
+                    # CPU-only per-cell threshold (DiffusingBarrier) with a device-resident
+                    # field: download delta_R once into the shared host buffer.
+                    copyto!(delta_R_host::Array{Float32,3}, delta_R)
+                    out[j] = exceedance_fraction(delta_R_host, thr_z)
                 else
                     out[j] = exceedance_fraction(delta_R, thr_z)
                 end
