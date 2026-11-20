@@ -1,6 +1,6 @@
 # scripts/fit_fc.jl
 # Find the barrier height factor f_c that best reproduces the simulated mass-function AMPLITUDE,
-# for PR4 and E2, over every simulation variant and redshift.
+# for pp x odetable and shoreline x odetable, over every simulation variant and redshift.
 #
 # Metric (log space, because the mass function spans decades and the errors are multiplicative):
 #     r_i(f_c) = ln( n_method,i(f_c) / n_sim,i )
@@ -11,7 +11,8 @@
 #
 # No ad-hoc redshift weighting: plain inverse-variance chi2 already weights each bin by its
 # response to f_c, so bins that barely respond cannot pull the fit. Measured from the
-# E2/E2(0.84) pair, Baldi z=0 holds the most bins (20) but 0.3% of the constraining power.
+# shoreline x odetable f=1.0/f=0.84 pair, Baldi z=0 holds the most bins (20) but 0.3% of the
+# constraining power.
 #
 # Bin cuts, so sparse bins cannot dominate:
 #   N_sim >= 100 halos (summed over boxes), N_FRMF >= 50 (summed over realizations),
@@ -39,8 +40,9 @@ const FACTORS = [0.80, 0.90, 1.00, 1.10]
 # converged to 2-4%; it is tunable because at L=500 that cut removes every z>=3 bin (M_min there
 # is already 9.3e12 and the z=3 mass function barely reaches 3x it).
 const MCUT = parse(Float64, get(ENV, "FRMF_FIT_MCUT", "3.0"))
-# E2 also has a genuine f=0.84 run in the main comparison (the E2mod column). Folding it in
-# costs nothing and tightens the interpolation exactly where the minimum is expected.
+# shoreline x odetable also has a genuine f=0.84 run (formerly the E2mod column of the main
+# comparison, now stored as shoreline_odetable_f840 in parts/). Folding it in costs nothing and
+# tightens the interpolation exactly where the minimum is expected.
 const EXTRA_E2 = 0.84
 const SIMF = Dict(("baldi","gaussian")=>"sim_baldi_tab_gaussian.h5",
                   ("baldi","p1e4")=>"sim_baldi_tab_fnl_tanh_p1e4.h5",
@@ -55,16 +57,15 @@ ok(x) = isfinite(x) && x > 0
 # f_c = 1.00 comes from the main comparison; the other factors from the scan.
 function load_method(set, ic, m, f, nz)
     if f == 1.00
-        name = m == "E2" ? "$(set)_$(ic)_E2_z0.h5" : nothing
-        if m == "E2"
-            p = joinpath(TP, name); isfile(p) || return nothing
+        if m == "shoreline_odetable"
+            p = joinpath(TP, "$(set)_$(ic)_shoreline_odetable_z0.h5"); isfile(p) || return nothing
             return h5open(p,"r") do h
-            (M=read(h["M"]), n=read(h["n"]), s=fill(NaN, size(read(h["n"]))...))
-        end
+                (M=read(h["M"]), n=read(h["n"]), s=fill(NaN, size(read(h["n"]))...))
+            end
         else
             acc = nothing; Mref = Float64[]
             for iz in 1:nz
-                p = joinpath(TP, "$(set)_$(ic)_PR4_z$(iz).h5"); isfile(p) || return nothing
+                p = joinpath(TP, "$(set)_$(ic)_pp_odetable_z$(iz).h5"); isfile(p) || return nothing
                 h5open(p,"r") do h
                     M = read(h["M"]); n = read(h["n"])
                     isempty(Mref) && (Mref = M)
@@ -75,21 +76,22 @@ function load_method(set, ic, m, f, nz)
             return (M=Mref, n=acc, s=fill(NaN, size(acc)...))
         end
     end
-    if m == "E2" && f == EXTRA_E2
-        p = joinpath(TP, "$(set)_$(ic)_E2mod_z0.h5"); isfile(p) || return nothing
+    if m == "shoreline_odetable" && f == EXTRA_E2
+        # The f=0.84 node was reused from the old main comparison and carries no n_std column.
+        p = joinpath(P, "$(set)_$(ic)_shoreline_odetable_f$(ftag(f))_z0.h5"); isfile(p) || return nothing
         return h5open(p,"r") do h
             (M=read(h["M"]), n=read(h["n"]), s=fill(NaN, size(read(h["n"]))...))
         end
     end
-    if m == "E2"
-        p = joinpath(P, "$(set)_$(ic)_E2_f$(ftag(f))_z0.h5"); isfile(p) || return nothing
+    if m == "shoreline_odetable"
+        p = joinpath(P, "$(set)_$(ic)_shoreline_odetable_f$(ftag(f))_z0.h5"); isfile(p) || return nothing
         return h5open(p,"r") do h
             (M=read(h["M"]), n=read(h["n"]), s=read(h["n_std"]))
         end
     else
         acc = nothing; sacc = nothing; Mref = Float64[]
         for iz in 1:nz
-            p = joinpath(P, "$(set)_$(ic)_PR4_f$(ftag(f))_z$(iz).h5"); isfile(p) || return nothing
+            p = joinpath(P, "$(set)_$(ic)_pp_odetable_f$(ftag(f))_z$(iz).h5"); isfile(p) || return nothing
             h5open(p,"r") do h
                 M = read(h["M"]); n = read(h["n"]); sd = read(h["n_std"])
                 isempty(Mref) && (Mref = M)
@@ -119,12 +121,11 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
     end
     zf = h5open(joinpath(T, "frmf_$(set).h5"),"r") do h read(h["z"]) end
     nz = length(zf)
-    for m in ("PR4","E2")
+    for m in ("pp_odetable","shoreline_odetable")
         # Discover every factor actually present for this (set, ic, method) rather than
         # assuming a fixed list: refinement passes add factors near the located minimum, and
         # the fit should use them without being edited.
         avail = Set{Float64}([1.00])
-        m == "E2" && isfile(joinpath(TP, "$(set)_$(ic)_E2mod_z0.h5")) && push!(avail, EXTRA_E2)
         for fn in readdir(PARTS_DIR)
             mm = match(Regex("^$(set)_$(ic)_$(m)_f(\\d{3,4})_z\\d+\\.h5\$"), fn)
             mm === nothing || push!(avail, parse(Int, mm.captures[1])/1000)
@@ -162,8 +163,9 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
             x = log.(fl)
             coefs = [quadfit(x, [log(dat[f].n[i,iz]) for f in fl]) for i in good]
             # 2. interpolation error, measured by how well the quadratic reproduces its own
-            # nodes. Validated independently against the real f=0.84 E2 runs: ~2% at z=3,
-            # <0.7% at z<=1.5. Folded into sigma so the fit is not told the model is exact.
+            # nodes. Validated independently against the real f=0.84 shoreline x odetable runs:
+            # ~2% at z=3, <0.7% at z<=1.5. Folded into sigma so the fit is not told the model is
+            # exact.
             interr = [maximum(abs(evalq(coefs[q], x[k]) - log(dat[fl[k]].n[good[q],iz]))
                               for k in eachindex(fl)) for q in eachindex(good)]
             # sigma_ln per bin
@@ -189,11 +191,11 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
 end
 
 println("Best-fit f_c per subset (amplitude objective)")
-@printf("%-7s %-9s %-7s %-6s   %-16s   %-16s\n","set","variant","z","bins","PR4 f_c (chi2/dof)","E2 f_c (chi2/dof)")
+@printf("%-7s %-9s %-7s %-6s   %-16s   %-16s\n","set","variant","z","bins","pp f_c (chi2/dof)","shore f_c (chi2/dof)")
 for set in ("baldi","stahl"), ic in SETS[set].ics
     zf = h5open(joinpath(T, "frmf_$(set).h5"),"r") do h read(h["z"]) end
     for iz in 1:length(zf)
-        a = get(results, (set,ic,"PR4",iz), nothing); b = get(results, (set,ic,"E2",iz), nothing)
+        a = get(results, (set,ic,"pp_odetable",iz), nothing); b = get(results, (set,ic,"shoreline_odetable",iz), nothing)
         (a === nothing && b === nothing) && continue
         # a minimum outside the computed factors is extrapolated, and is marked, not quoted
         fmt(r) = r === nothing ? "-" :
@@ -204,7 +206,7 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
 end
 
 println("\nCombined fit (all subsets, summed chi2):")
-for m in ("PR4","E2")
+for m in ("pp_odetable","shoreline_odetable")
     fg = nothing; tot = nothing
     for (k,v) in results
         k[3] == m || continue
@@ -213,7 +215,7 @@ for m in ("PR4","E2")
     end
     fg === nothing && continue
     k = argmin(tot); dof = sum(v.dof for (kk,v) in results if kk[3]==m)
-    @printf("  %-4s global f_c = %.3f   chi2/dof = %.1f   (%d bins)\n", m, fg[k], tot[k]/dof, dof)
+    @printf("  %-18s global f_c = %.3f   chi2/dof = %.1f   (%d bins)\n", m, fg[k], tot[k]/dof, dof)
     sub = [v.f for (kk,v) in results if kk[3]==m]
     nex = count(!v.inbracket for (kk,v) in results if kk[3]==m)
     nex > 0 && @printf("       NOTE: %d subset minima lie outside the computed f_c range (marked *)\n", nex)
@@ -222,9 +224,12 @@ for m in ("PR4","E2")
 end
 h5open(joinpath(outdir, "fit_fc.h5"), "w") do h
     for (k,v) in results
-        g = create_group(h, join([k[1],k[2],k[3],string(k[4])], "_"))
+        # group name = set_ic_iz_<method>, with the method reduced to its method component
+        # (the barrier is always odetable in this scan) so it carries no underscore; the full
+        # "method_barrier" tag is stored as an attribute.
+        g = create_group(h, "$(k[1])_$(k[2])_$(k[4])_$(replace(k[3], "_odetable" => ""))")
         g["f_grid"] = collect(v.fg); g["chi2"] = v.c2
-        at = HDF5.attributes(g); at["f_best"]=v.f; at["dof"]=v.dof; at["z"]=v.z
+        at = HDF5.attributes(g); at["method"]=k[3]; at["f_best"]=v.f; at["dof"]=v.dof; at["z"]=v.z
     end
 end
 println("\nwrote ", joinpath(outdir, "fit_fc.h5")); println("FIT_DONE")

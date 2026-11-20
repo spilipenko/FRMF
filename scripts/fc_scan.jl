@@ -1,14 +1,15 @@
 # scripts/fc_scan.jl
-# Scan the barrier height factor f_c for PR4 (peak-radius + ODE table) and E2 (shoreline + ODE
-# table), against every simulation variant, to find the value that best reproduces the measured
-# mass-function AMPLITUDE.
+# Scan the barrier height factor f_c for pp x odetable (peak-radius + ODE table) and
+# shoreline x odetable, against every simulation variant, to find the value that best reproduces
+# the measured mass-function AMPLITUDE.
 #
-# Motivation. E2 is known to need f_c ~ 0.84 to be acceptable, the Sheth-Mo-Tormen calibration
-# sqrt(a) = sqrt(0.707) = 0.8408. SMT introduced it as a fit to simulations because an
-# ellipsoidal barrier is always >= spherical, so an uncalibrated ellipsoidal threshold yields too
-# few halos. BM96 collapse is also ellipsoidal but was never calibrated this way -- and was never
-# tested at low mass or high redshift. The question is whether the peak-radius machinery needs a
-# smaller correction than the shoreline does, i.e. whether PR4's best f_c sits closer to 1.
+# Motivation. shoreline x odetable is known to need f_c ~ 0.84 to be acceptable, the
+# Sheth-Mo-Tormen calibration sqrt(a) = sqrt(0.707) = 0.8408. SMT introduced it as a fit to
+# simulations because an ellipsoidal barrier is always >= spherical, so an uncalibrated
+# ellipsoidal threshold yields too few halos. BM96 collapse is also ellipsoidal but was never
+# calibrated this way -- and was never tested at low mass or high redshift. The question is
+# whether the peak-radius machinery needs a smaller correction than the shoreline does, i.e.
+# whether pp x odetable's best f_c sits closer to 1.
 #
 # f_c is a pure barrier-height multiplier (since 2026-10-17): B = f_c * (Delta_c/D) * T(u,s),
 # exactly f_c at every cell and redshift. Fitting it under the older convention would have
@@ -19,7 +20,7 @@
 #
 # Usage:
 #   julia --project=. scripts/fc_scan.jl --status
-#   julia --project=. scripts/fc_scan.jl --unit baldi:gaussian:PR4:0.90:1
+#   julia --project=. scripts/fc_scan.jl --unit baldi:gaussian:pp_odetable:0.90:1
 #   bash scripts/run_fc_scan.sh
 
 using Printf, Statistics, HDF5
@@ -39,9 +40,9 @@ const N_GRID  = parse(Int, get(ENV, "FRMF_TC_N", "512"))
 # 1.00 is reused from results/comparison/total. Overridable so a refinement pass can add
 # factors near the located minimum without recomputing the bracket.
 const FACTORS = [parse(Float64, x) for x in split(get(ENV, "FRMF_FC_LIST", "0.80,0.90,1.10"), ",")]
-# Restrict which methods a pass runs, so the PR4 refinement and the E2 bracketing can use
-# different factor lists.
-const ONLY_M = split(get(ENV, "FRMF_FC_METHODS", "E2,PR4"), ",")
+# Restrict which methods a pass runs, so the pp x odetable refinement and the
+# shoreline x odetable bracketing can use different factor lists.
+const ONLY_M = split(get(ENV, "FRMF_FC_METHODS", "shoreline_odetable,pp_odetable"), ",")
 
 cosmo = with_pk_table(planck2015(),
             load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
@@ -76,9 +77,9 @@ function allunits()
     for sn in SETORDER
         S = SETS[sn]
         for ic in S.ics, f in FACTORS
-            "E2" in ONLY_M && push!(u, (sn, ic, "E2", f, 0))     # vector z, one unit
-            if "PR4" in ONLY_M
-                for iz in 1:length(S.z); push!(u, (sn, ic, "PR4", f, iz)); end
+            "shoreline_odetable" in ONLY_M && push!(u, (sn, ic, "shoreline_odetable", f, 0))  # vector z
+            if "pp_odetable" in ONLY_M
+                for iz in 1:length(S.z); push!(u, (sn, ic, "pp_odetable", f, iz)); end
             end
         end
     end
@@ -93,15 +94,15 @@ function run_unit(set, ic, m, f, iz)
     gen = generator_for(ic)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     @printf("unit %s/%s/%s f=%.2f iz=%d\n", set, ic, m, f, iz); flush(stdout)
-    t = @elapsed r = if m == "E2"
+    t = @elapsed r = if m == "shoreline_odetable"
         compute_shoreline(N_GRID, S.L, S.z, cosmo; barrier=ODETableBarrier(f), kw...)
     else
         compute_pp(N_GRID, S.L, S.z[iz], cosmo; barrier=ODETableBarrier(f),
                    radius_mode=:rmax, interpolate=true, kw...)
     end
-    nmat = m == "E2" ? r.n : reshape(r.n, :, 1)
-    smat = m == "E2" ? r.n_std : reshape(r.n_std, :, 1)
-    zvec = m == "E2" ? S.z : [S.z[iz]]
+    nmat = m == "shoreline_odetable" ? r.n : reshape(r.n, :, 1)
+    smat = m == "shoreline_odetable" ? r.n_std : reshape(r.n_std, :, 1)
+    zvec = m == "shoreline_odetable" ? S.z : [S.z[iz]]
     @printf("  done in %.0f s\n", t); flush(stdout)
     tmp = out * ".tmp"
     h5open(tmp, "w") do h
