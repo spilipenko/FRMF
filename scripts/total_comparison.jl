@@ -92,18 +92,25 @@ const CAT_METHODS  = ["pp"]                                  # per-z catalogue m
 const COMBOS = [m * "_" * b for m in vcat(FRMF_METHODS, CAT_METHODS) for b in BARRIERS]
 isfrmf_combo(c) = any(m -> startswith(c, m * "_"), FRMF_METHODS)
 
-function barrier_for(name::String)
+# Sheth-Mo-Tormen height calibration sqrt(a) = sqrt(0.707) = 0.8408, applied to the three
+# ellipsoidal barriers (deformation / esptau / odetable) in the FIELD-COUNTING methods
+# (exceedance and shoreline). Without it an ellipsoidal barrier is always >= the constant
+# barrier and yields too few halos. The peak-patch method (compute_pp) counts peaks rather
+# than the whole cell population, so it does not need this calibration and keeps factor=1.0.
+const ELL_FACTOR = 0.84
+
+function barrier_for(name::String, factor::Float64)
     name == "constant"    && return ConstantBarrier()
     name == "st"          && return STBarrier()
     name == "diffusing"   && return DiffusingBarrier()
-    name == "deformation" && return DeformationBarrier(1.0)
-    name == "esptau"      && return ESPTauBarrier()
-    name == "odetable"    && return ODETableBarrier(1.0)
+    name == "deformation" && return DeformationBarrier(factor)
+    name == "esptau"      && return ESPTauBarrier(0.5, factor)
+    name == "odetable"    && return ODETableBarrier(factor)
     error("unknown barrier $name")
 end
 
 function run_frmf(method::String, barrier::String, S, gen)
-    b = barrier_for(barrier)
+    b = barrier_for(barrier, ELL_FACTOR)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev,
           barrier=b)
     method == "exceedance" && return compute_exceedance(N_GRID, S.L, S.z, cosmo; kw...)
@@ -112,7 +119,7 @@ function run_frmf(method::String, barrier::String, S, gen)
 end
 
 function run_cat(barrier::String, S, gen, z)
-    b = barrier_for(barrier)
+    b = barrier_for(barrier, 1.0)
     kw = (n_R=N_R, Nreal=S.nreal, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     return compute_pp(N_GRID, S.L, z, cosmo; barrier=b, radius_mode=:rmax, interpolate=true,
                       kw...)

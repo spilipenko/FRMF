@@ -1263,8 +1263,23 @@ end
     @test all(rep.f .>= 0.0)
     @test all(rep.n .>= 0.0)
 
-    @test barrier_name(ESPTauBarrier())    == "esptau(beta=0.5)"
-    @test barrier_name(ESPTauBarrier(1.0)) == "esptau(beta=1.0)"
+    @test barrier_name(ESPTauBarrier())             == "esptau(beta=0.5, factor=1.0)"
+    @test barrier_name(ESPTauBarrier(1.0))          == "esptau(beta=1.0, factor=1.0)"
+    @test barrier_name(ESPTauBarrier(0.5, 0.84))    == "esptau(beta=0.5, factor=0.84)"
+end
+
+@testset "ESPTauBarrier: factor is a pure height multiplier" begin
+    # factor=0.84 must rescale the WHOLE threshold (both the Delta_c/Dz term and the shear
+    # term) by 0.84, matching DeformationBarrier/ODETableBarrier's amplitude-factor convention.
+    N_t = 4
+    psi_xx = randn(Float32, N_t, N_t, N_t); psi_yy = randn(Float32, N_t, N_t, N_t)
+    psi_zz = randn(Float32, N_t, N_t, N_t); psi_xy = randn(Float32, N_t, N_t, N_t)
+    psi_xz = randn(Float32, N_t, N_t, N_t); psi_yz = randn(Float32, N_t, N_t, N_t)
+    thr1   = Array{Float32}(undef, N_t, N_t, N_t)
+    thr084 = Array{Float32}(undef, N_t, N_t, N_t)
+    compute_esptau_threshold!(thr1,   psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=1.0)
+    compute_esptau_threshold!(thr084, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; factor=0.84)
+    @test thr084 ≈ 0.84f0 .* thr1 rtol=1e-5
 end
 
 @testset "ODETableBarrier in compute_shoreline" begin
@@ -1517,7 +1532,7 @@ end
 
     # P2: ESPTauBarrier
     r2 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ESPTauBarrier())
-    @test r2.barrier_name == "esptau(beta=0.5)"
+    @test r2.barrier_name == "esptau(beta=0.5, factor=1.0)"
     @test length(r2.n) == 10
     @test all(r2.n .>= 0.0)
     @test r2.n != r1.n   # different barrier -> different catalog

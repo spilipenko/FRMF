@@ -352,13 +352,13 @@ function compute_psi_tensor!(psi_xx::AbstractArray, psi_yy::AbstractArray,
 end
 
 """
-    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5, Dz=1.0)
+    compute_esptau_threshold!(thr, psi_xx, psi_yy, psi_zz, psi_xy, psi_xz, psi_yz; beta=0.5, factor=1.0, Dz=1.0)
 
 Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FRMF's
 gamma=0 simplification -- see FRMF_project.md Section 3.5 "ESPtau shear scalar" and
 `Barrier.ESPTauBarrier`'s docstring for the derivation):
 
-  B(x) = Delta_c/Dz + beta*sqrt(3/2) * sqrt(tr[Psibar_ij(x) Psibar_ij(x)])
+  B(x) = factor * (Delta_c/Dz + beta*sqrt(3/2) * sqrt(tr[Psibar_ij(x) Psibar_ij(x)]))
 
 where Psibar_ij = Psi_ij - (delta/3) delta_ij is the traceless part of the deformation
 tensor (computed from the z=0-extrapolated field passed in) and delta = psi_xx+psi_yy+psi_zz
@@ -397,16 +397,17 @@ function compute_esptau_threshold!(thr::Array{Float32,3},
                                     psi_xx::Array{Float32,3}, psi_yy::Array{Float32,3},
                                     psi_zz::Array{Float32,3}, psi_xy::Array{Float32,3},
                                     psi_xz::Array{Float32,3}, psi_yz::Array{Float32,3};
-                                    beta::Float64=0.5, Dz::Float64=1.0)
+                                    beta::Float64=0.5, factor::Float64=1.0, Dz::Float64=1.0)
     c   = Float32(beta * sqrt(1.5))
     Δc  = 1.686f0
     Dz32 = Float32(Dz)
+    f32  = Float32(factor)
     @inbounds Threads.@threads :static for i in eachindex(thr)
         delta   = psi_xx[i] + psi_yy[i] + psi_zz[i]
         tr_psi2 = psi_xx[i]^2 + psi_yy[i]^2 + psi_zz[i]^2 +
                   2f0 * (psi_xy[i]^2 + psi_xz[i]^2 + psi_yz[i]^2)
         tr_psibar2 = max(tr_psi2 - delta^2 / 3f0, 0f0)
-        thr[i] = Δc/Dz32 + c * sqrt(tr_psibar2)
+        thr[i] = f32 * (Δc/Dz32 + c * sqrt(tr_psibar2))
     end
 end
 
@@ -417,13 +418,14 @@ function compute_esptau_threshold!(thr::AbstractArray,
                                     psi_xx::AbstractArray, psi_yy::AbstractArray,
                                     psi_zz::AbstractArray, psi_xy::AbstractArray,
                                     psi_xz::AbstractArray, psi_yz::AbstractArray;
-                                    beta::Float64=0.5, Dz::Float64=1.0)
+                                    beta::Float64=0.5, factor::Float64=1.0, Dz::Float64=1.0)
     c  = Float32(beta * sqrt(1.5))
     Δc = 1.686f0
     Dz32 = Float32(Dz)
-    @. thr = Δc/Dz32 + c * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
+    f32 = Float32(factor)
+    @. thr = f32 * (Δc/Dz32 + c * sqrt(max(psi_xx^2 + psi_yy^2 + psi_zz^2 +
                                 2f0*(psi_xy^2 + psi_xz^2 + psi_yz^2) -
-                                (psi_xx + psi_yy + psi_zz)^2 / 3f0, 0f0))
+                                (psi_xx + psi_yy + psi_zz)^2 / 3f0, 0f0)))
 end
 
 # O(1) linear interpolation in a linear-x spaced LUT, Float32 throughout.

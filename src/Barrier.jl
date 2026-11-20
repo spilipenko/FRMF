@@ -361,7 +361,7 @@ end
 # ─── ESPTauBarrier ───────────────────────────────────────────────────────────
 
 """
-    ESPTauBarrier(beta=0.5)
+    ESPTauBarrier(beta=0.5, factor=1.0)
 
 Per-cell ESP-tau collapse threshold (Castorina, Paranjape, Hahn & Sheth 2016; FRMF_project.md §5.6). The
 literature formula is
@@ -390,6 +390,12 @@ explicit sigma_0T/R dependence -- the "microscopic barrier" property required fo
 b_phi consistency relation (unlike moving barriers such as ST, which have explicit sigma_0
 dependence). `compute_esptau_threshold!` (GridField.jl) implements this directly.
 
+`factor` is a pure barrier-height multiplier, exactly as in `DeformationBarrier` and
+`ODETableBarrier`:
+  B = factor * (Delta_c/D + beta*sqrt(3/2)*sqrt(tr[Psibar^2]))
+so `ESPTauBarrier(0.5, 0.84)` rescales the whole threshold by 0.84 (the Sheth-Mo-Tormen
+amplitude sqrt(a)=sqrt(0.707)=0.8408), matching the other ellipsoidal barriers.
+
 Shares the six-FFT Psi_ij computation with `DeformationBarrier` via `compute_psi_tensor!`.
 
 GPU-capable: `setup!(b, N, L, sigma_arr; to_device=CuArray)` allocates this barrier's
@@ -399,6 +405,7 @@ reductions to run on GPU.
 """
 mutable struct ESPTauBarrier <: AbstractBarrier
     beta::Float64
+    factor::Float64
     kx_3d::AbstractArray{Float32,3}
     ky_3d::AbstractArray{Float32,3}
     kz_3d::AbstractArray{Float32,3}
@@ -414,14 +421,14 @@ mutable struct ESPTauBarrier <: AbstractBarrier
     thr_arr::AbstractArray{Float32,3}
     tensor_plan
 
-    function ESPTauBarrier(beta::Float64=0.5)
+    function ESPTauBarrier(beta::Float64=0.5, factor::Float64=1.0)
         z  = Array{Float32}(undef, 0, 0, 0)
         zh = Array{ComplexF32}(undef, 0, 0, 0)
-        new(beta, z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
+        new(beta, factor, z, z, z, z, z, z, z, z, z, z, zh, zh, z, nothing)
     end
 end
 
-barrier_name(b::ESPTauBarrier) = "esptau(beta=$(b.beta))"
+barrier_name(b::ESPTauBarrier) = "esptau(beta=$(b.beta), factor=$(b.factor))"
 
 function setup!(b::ESPTauBarrier, N::Int, L::Float64, sigma_arr::Vector{Float64}; to_device=identity)
     k_mag, kx_3d, ky_3d, kz_3d = make_k_grids(N, L)
@@ -456,7 +463,7 @@ end
 # multiplies the shear term rather than dividing the whole result.
 function compute_threshold!(b::ESPTauBarrier, i, sigma_arr, R, Dz::Float64)
     compute_esptau_threshold!(b.thr_arr, b.psi_xx, b.psi_yy, b.psi_zz,
-                               b.psi_xy, b.psi_xz, b.psi_yz; beta=b.beta, Dz=Dz)
+                               b.psi_xy, b.psi_xz, b.psi_yz; beta=b.beta, factor=b.factor, Dz=Dz)
     return b.thr_arr
 end
 
