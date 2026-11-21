@@ -86,9 +86,10 @@ end
 Sheth-Mo-Tormen (2001) halo mass function dn/d ln M [h³ Mpc⁻³].
 Accounts for ellipsoidal collapse; agrees with N-body simulations at ~10–20% level.
 
-  n(M,z) = √(2/π) · A_smt · (ρ̄_m/M) · |d ln σ_M/d ln M| · ν · [1 + (qν²)^{-p}] · exp(-qν²/2)
+  n(M,z) = √(2q/π) · A_smt · (ρ̄_m/M) · |d ln σ_M/d ln M| · ν · [1 + (qν²)^{-p}] · exp(-qν²/2)
 
-where ν = δ_c(z)/σ_M. Reduces to Press-Schechter when q=1, p=0, A_smt=0.5.
+where ν = δ_c(z)/σ_M. Reduces to Press-Schechter when q=1, p=0, A_smt=0.5 (p=0 gives the
+[1 + 1] = 2 factor, so 0.5·2 = 1).
 The normalization constant A_smt≈0.3222 ensures ∫f dν = 1.
 """
 function smt_hmf(M::Float64, z::Float64, A::Float64, cosmo::CosmologyParams;
@@ -99,7 +100,7 @@ function smt_hmf(M::Float64, z::Float64, A::Float64, cosmo::CosmologyParams;
     dc = delta_c(z, cosmo)
     nu = dc / sigma_M
     dlnsig_dlnM = sigma_R_deriv_lnM(R, A, cosmo)
-    return sqrt(2/π) * A_smt * (rho_m / M) * abs(dlnsig_dlnM) *
+    return sqrt(2q/π) * A_smt * (rho_m / M) * abs(dlnsig_dlnM) *
            nu * (1.0 + (q * nu^2)^(-p)) * exp(-q * nu^2 / 2)
 end
 
