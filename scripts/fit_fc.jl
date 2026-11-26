@@ -178,7 +178,7 @@ for set in ("baldi","stahl"), ic in SETS[set].ics
                 sre = (isfinite(sd) && nf > 0) ? sd/(sqrt(S.nreal)*nf) : 0.0
                 push!(sig, sqrt(ssim^2 + npo^2 + sre^2 + interr[q]^2))
             end
-            fg = exp.(range(log(0.60), log(1.30), length=701))
+            fg = exp.(range(log(fl[1]) - 0.4, log(fl[end]) + 0.2, length=701))
             chi2 = [sum(((evalq(coefs[q], log(f)) - log(sm[good[q]]))/sig[q])^2
                         for q in eachindex(good)) for f in fg]
             k = argmin(chi2)
