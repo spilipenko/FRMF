@@ -50,6 +50,29 @@ const BAR_STYLE = Dict(
     "odetable"    => ("-.",              1.6, "#8c564b", 2),
 )
 
+# The three ellipsoidal barriers are plotted at factor=0.84 in the field-counting methods
+# (exceedance/shoreline) and at factor=1.0 in peak-patch; the 0.84 versions are drawn ORANGE so
+# the factor difference is visible, with the peak-patch 1.0 versions keeping their colours.
+const ORANGE = "#e69f00"
+const ELL_BARRIERS = ["deformation", "esptau", "odetable"]
+
+style_for(method, barrier) = begin
+    ls, lw, c, zo = BAR_STYLE[barrier]
+    (barrier in ELL_BARRIERS && method != "pp") && (c = ORANGE)
+    (ls, lw, c, zo)
+end
+
+# log-axis ticks at 1, 2, 5 per decade (avoids crowded/overlapping tick labels)
+function xticks_125(xmin, xmax)
+    lo = floor(Int, log10(xmin)); hi = ceil(Int, log10(xmax))
+    t = Float64[]
+    for d in lo:hi, m in (1.0, 2.0, 5.0)
+        v = m * 10.0^d
+        (xmin <= v <= xmax) && push!(t, v)
+    end
+    t
+end
+
 const COSMO = with_pk_table(planck2015(),
                   load_pk_table(joinpath(@__DIR__, "..", "results", "Planck_z99.dat")))
 const A_NORM = normalize_amplitude(COSMO)
@@ -102,11 +125,17 @@ function make_figure(set, ic, simfile, outfile)
     fig = plt.figure(figsize=(10.0, 11.0))
     gs = fig.add_gridspec(4, 3, height_ratios=[3, 1, 3, 1], hspace=0.07, wspace=0.10)
 
+    # consistent x-range across the two redshift rows: use every snapshot's simulation data,
+    # so the (sometimes sparse) z=3 Stahl row does not fall back to crowded default ticks.
+    xs_all = [M[i] for i in eachindex(M) if any(x -> ok(x), S.n[:, :, i])]
+    xlo = minimum(xs_all)/1.4
+    xhi = maximum(xs_all)*1.4
+    xt  = xticks_125(xlo, xhi)
+
     for (bi, izf) in enumerate([length(zf), 1])
         row_mf, row_ratio = 2*(bi-1), 2*(bi-1) + 1
         js = argmin(abs.(S.z .- zf[izf]))
         sm, sd = sim_mean_std(S.n, js, M)
-        xs = [M[i] for i in eachindex(M) if ok(sm[i])]
         nsmt = [smt_hmf(M[i], zf[izf], A_NORM, COSMO) for i in eachindex(M)]
 
         for (col, method) in enumerate(METHOD_NAMES)
@@ -120,19 +149,27 @@ function make_figure(set, ic, simfile, outfile)
             for b in BARRIERS
                 combo = "$(method)_$(b)"
                 haskey(F, combo) || continue
-                ls, lw, c, zo = BAR_STYLE[b]
+                ls, lw, c, zo = style_for(method, b)
                 ax.plot(M, F[combo][:, izf], color=c, lw=lw, ls=ls, zorder=zo,
                         label=BARRIER_LABEL[b])
             end
             ax.set_xscale("log"); ax.set_yscale("log")
             ax.set_ylim(1e-9, 1e-1)
-            isempty(xs) || ax.set_xlim(minimum(xs)/1.4, maximum(xs)*1.4)
+            ax.set_xlim(xlo, xhi)
+            ax.set_xticks(xt)
             bi == 1 && ax.set_title(METHOD_LABEL[method], fontsize=11)
             col == 1 && ax.set_ylabel("\$n(M)\\ [h^3{\\rm Mpc}^{-3}{\\rm dln}M^{-1}]\$", fontsize=10)
             plt.setp(ax.get_xticklabels(), visible=false)
             col > 1 && plt.setp(ax.get_yticklabels(), visible=false)
             ax.tick_params(axis="both", labelsize=8)
             if bi == 1 && col == 3
+                # fake 0.84 entries (empty lines) so the legend can label the orange
+                # exceedance/shoreline variants; nothing is drawn on this peak-patch panel
+                for b in ELL_BARRIERS
+                    ls, lw, _, _ = BAR_STYLE[b]
+                    ax.plot([], [], color=ORANGE, lw=lw, ls=ls,
+                            label="$(BARRIER_LABEL[b]) (0.84)")
+                end
                 ax.legend(fontsize=7, ncol=2, loc="lower left", frameon=false, handlelength=2.4)
             end
 
@@ -143,7 +180,7 @@ function make_figure(set, ic, simfile, outfile)
                 haskey(F, combo) || continue
                 v = F[combo][:, izf]
                 r = [ (ok(v[i]) && ok(sm[i])) ? v[i]/sm[i] : NaN for i in eachindex(M) ]
-                ls, lw, c, zo = BAR_STYLE[b]
+                ls, lw, c, zo = style_for(method, b)
                 axr.plot(M, r, color=c, lw=lw, ls=ls, zorder=zo)
             end
             axr.set_xscale("log"); axr.set_yscale("log")
