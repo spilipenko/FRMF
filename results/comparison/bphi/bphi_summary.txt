@@ -33,15 +33,15 @@ combo                           z=5.00          z=3.00          z=1.50          
 exceedance_constant        8.26/  8.14     4.04/  4.04     1.56/  1.54    -0.16/ -0.16
 exceedance_st              6.26/  8.14     3.34/  4.33     1.14/  1.54    -0.38/ -0.21
 exceedance_diffusing       2.52/  9.69     1.08/  4.04    -0.05/  1.16    -0.78/ -0.50
-exceedance_deformation     8.20/  7.71     4.07/  3.79     1.57/  1.41    -0.46/ -0.26
-exceedance_esptau          8.46/  7.27     4.73/  3.79     2.08/  1.41     0.18/ -0.26
-exceedance_odetable        8.42/  7.71     4.26/  3.79     1.70/  1.41    -0.29/ -0.26
+exceedance_deformation     6.22/  8.63     2.99/  4.33     1.01/  1.70    -0.68/ -0.21
+exceedance_esptau          6.83/  8.63     3.48/  4.33     1.32/  1.54    -0.12/ -0.21
+exceedance_odetable        6.42/  8.63     3.13/  4.33     1.12/  1.70    -0.52/ -0.21
 shoreline_constant         7.90/  7.71     4.20/  4.04     1.81/  1.54     0.18/ -0.21
 shoreline_st               6.42/  8.14     3.35/  4.04     1.42/  1.41     0.21/ -0.26
 shoreline_diffusing        4.90/  9.69     2.44/  4.96     0.83/  1.86    -0.22/ -0.16
-shoreline_deformation      7.94/  7.27     4.05/  3.54     1.84/  1.28     0.27/ -0.30
-shoreline_esptau           8.56/  7.27     4.62/  3.54     2.23/  1.28     0.54/ -0.30
-shoreline_odetable         8.13/  7.27     4.22/  3.54     1.95/  1.28     0.34/ -0.30
+shoreline_deformation      5.99/  8.14     3.03/  4.04     1.33/  1.54     0.08/ -0.26
+shoreline_esptau           6.61/  8.14     3.46/  4.04     1.54/  1.41     0.28/ -0.26
+shoreline_odetable         6.20/  8.14     3.16/  4.04     1.42/  1.54     0.14/ -0.26
 pp_constant                6.79/  8.63     3.32/  4.62     1.02/  1.86    -0.26/ -0.11
 pp_st                      5.34/  9.12     2.75/  4.96     0.83/  1.86    -0.28/ -0.16
 pp_diffusing               3.93/ 11.54     0.83/  6.06    -0.94/  2.43    -1.76/  0.08
@@ -55,15 +55,15 @@ combo                           z=5.00          z=3.00          z=1.50          
 exceedance_constant        4.70/  9.12     2.58/  4.33     1.04/  1.70    -0.53/ -0.16
 exceedance_st              4.09/  9.69     2.27/  4.62     0.83/  1.70    -0.55/ -0.21
 exceedance_diffusing       2.22/ 10.25     0.17/  4.33    -3.68/  1.28               -
-exceedance_deformation     4.57/  8.63     2.45/  4.04     0.94/  1.54    -0.97/ -0.21
-exceedance_esptau          5.13/  8.63     2.96/  4.04     1.30/  1.41    -0.25/ -0.26
-exceedance_odetable        4.72/  8.63     2.59/  4.04     0.89/  1.41    -0.91/ -0.26
+exceedance_deformation     3.80/  9.69     1.91/  4.62     0.39/  1.70    -0.94/ -0.05
+exceedance_esptau          4.27/  9.69     2.36/  4.62     0.86/  1.70    -0.56/ -0.21
+exceedance_odetable        3.94/  9.69     2.03/  4.62     0.51/  1.70    -1.02/ -0.16
 shoreline_constant         4.87/  9.12     2.85/  4.33     1.28/  1.54     0.02/ -0.21
 shoreline_st               3.91/  9.12     2.36/  4.33     1.14/  1.54     0.14/ -0.26
 shoreline_diffusing        3.75/  9.69     2.07/  4.96     0.71/  1.86    -0.26/ -0.16
-shoreline_deformation      4.85/  8.63     2.91/  4.04     1.46/  1.41     0.19/ -0.30
-shoreline_esptau           4.90/  8.14     3.06/  3.79     1.63/  1.28     0.39/ -0.30
-shoreline_odetable         4.99/  8.63     3.02/  4.04     1.55/  1.41     0.26/ -0.30
+shoreline_deformation      3.74/  9.12     2.18/  4.33     0.98/  1.54     0.01/ -0.26
+shoreline_esptau           4.12/  9.12     2.51/  4.33     1.23/  1.54     0.16/ -0.26
+shoreline_odetable         3.85/  9.12     2.28/  4.33     1.06/  1.54     0.07/ -0.26
 pp_constant                3.27/  9.69     1.85/  4.96     0.52/  1.86    -0.67/ -0.11
 pp_st                      2.75/ 10.25     1.41/  4.96     0.31/  1.86    -0.58/ -0.11
 pp_diffusing               2.44/ 11.54     0.14/  6.06    -0.94/  2.43    -1.31/  0.01
@@ -77,15 +77,15 @@ combo                           z=5.00          z=3.00          z=1.50          
 exceedance_constant       15.06/  6.17     8.79/  3.54     2.81/  1.54     0.28/ -0.16
 exceedance_st             12.73/  6.17     6.62/  3.54     2.23/  1.54    -0.15/ -0.21
 exceedance_diffusing                 -     3.42/  6.06     3.09/  1.16     1.18/ -0.47
-exceedance_deformation    15.85/  5.84     8.36/  3.10     2.84/  1.41     0.15/ -0.26
-exceedance_esptau                    -     9.02/  2.90     3.45/  1.28     0.65/ -0.26
-exceedance_odetable       16.25/  5.84     8.43/  2.90     2.92/  1.28     0.28/ -0.26
+exceedance_deformation    11.75/  6.51     5.89/  4.04     1.79/  1.54    -0.04/ -0.21
+exceedance_esptau         12.56/  6.51     6.56/  3.79     2.25/  1.54     0.39/ -0.21
+exceedance_odetable       12.03/  6.51     6.04/  3.79     1.90/  1.54     0.06/ -0.21
 shoreline_constant        15.11/  6.17     8.81/  3.32     2.87/  1.41     0.45/ -0.21
 shoreline_st              12.80/  6.17     7.41/  3.10     2.77/  1.41     0.57/ -0.26
 shoreline_diffusing        5.84/  9.12     2.69/  4.62     0.97/  1.86    -0.11/ -0.16
-shoreline_deformation                -     8.54/  2.90     3.10/  1.28     0.44/ -0.30
-shoreline_esptau                     -     9.07/  2.71     3.72/  1.16     0.80/ -0.30
-shoreline_odetable                   -     8.78/  2.90     3.25/  1.16     0.53/ -0.30
+shoreline_deformation     11.91/  6.51     6.16/  3.79     1.97/  1.41     0.22/ -0.26
+shoreline_esptau          12.52/  6.17     6.82/  3.54     2.40/  1.41     0.51/ -0.26
+shoreline_odetable        12.17/  6.51     6.31/  3.54     2.08/  1.41     0.29/ -0.26
 pp_constant               12.94/  6.51     7.90/  4.04     2.32/  1.70     0.00/ -0.11
 pp_st                     11.66/  6.89     6.43/  4.04     2.13/  1.86     0.26/ -0.16
 pp_diffusing               5.43/ 11.54     1.41/  6.06    -0.71/  2.43    -1.88/  0.08
@@ -99,62 +99,62 @@ pp_odetable               13.81/  6.17     7.99/  3.32     2.85/  1.54     0.31/
 
 --- gaussian ---
 combo                           z=5.00          z=3.00          z=1.50          z=0.00
-exceedance_constant        7.35/  7.27     3.51/  3.54     1.17/  1.16    -0.49/ -0.50
-exceedance_st              5.58/  7.27     2.64/  3.54     0.80/  1.16    -0.78/ -0.50
-exceedance_diffusing       2.49/  7.27     1.08/  3.54    -0.05/  1.16    -0.78/ -0.50
-exceedance_deformation     7.82/  7.27     3.80/  3.54     1.30/  1.16    -0.97/ -0.50
-exceedance_esptau          8.46/  7.27     4.43/  3.54     1.80/  1.16    -0.17/ -0.50
-exceedance_odetable        8.02/  7.27     3.97/  3.54     1.42/  1.16    -0.75/ -0.50
-shoreline_constant         7.45/  7.27     3.69/  3.54     1.45/  1.16    -0.06/ -0.50
-shoreline_st               5.75/  7.27     2.94/  3.54     1.24/  1.16     0.02/ -0.50
-shoreline_diffusing        3.65/  7.27     1.70/  3.54     0.45/  1.16    -0.40/ -0.50
-shoreline_deformation      7.94/  7.27     4.05/  3.54     1.73/  1.16     0.07/ -0.50
-shoreline_esptau           8.56/  7.27     4.62/  3.54     2.11/  1.16     0.31/ -0.50
-shoreline_odetable         8.13/  7.27     4.22/  3.54     1.83/  1.16     0.14/ -0.50
-pp_constant                5.27/  7.27     2.40/  3.54     0.57/  1.16    -0.71/ -0.50
-pp_st                      3.97/  7.27     1.91/  3.54     0.50/  1.16    -0.51/ -0.50
-pp_diffusing               1.80/  7.27    -0.23/  3.54    -1.65/  1.16    -1.97/ -0.50
-pp_deformation             6.19/  7.27     2.75/  3.54     0.80/  1.16    -0.44/ -0.50
-pp_esptau                  7.17/  7.27     3.00/  3.54     1.03/  1.16    -0.28/ -0.50
-pp_odetable                6.55/  7.27     2.71/  3.54     0.82/  1.16    -0.36/ -0.50
-common bins per z: 5, 9, 12, 11;  M range at z=5.00: 7.42e+10 - 3.51e+11
+exceedance_constant        7.81/  7.71     4.04/  4.04     1.17/  1.16    -0.49/ -0.50
+exceedance_st              5.92/  7.71     3.09/  4.04     0.80/  1.16    -0.78/ -0.50
+exceedance_diffusing       2.50/  7.71     1.08/  4.04    -0.05/  1.16    -0.78/ -0.50
+exceedance_deformation     5.45/  7.71     2.76/  4.04     0.57/  1.16    -1.19/ -0.50
+exceedance_esptau          6.10/  7.71     3.24/  4.04     1.00/  1.16    -0.40/ -0.50
+exceedance_odetable        5.66/  7.71     2.90/  4.04     0.68/  1.16    -0.95/ -0.50
+shoreline_constant         7.90/  7.71     4.20/  4.04     1.45/  1.16    -0.06/ -0.50
+shoreline_st               6.08/  7.71     3.35/  4.04     1.24/  1.16     0.02/ -0.50
+shoreline_diffusing        3.88/  7.71     1.97/  4.04     0.45/  1.16    -0.40/ -0.50
+shoreline_deformation      5.64/  7.71     3.03/  4.04     1.06/  1.16    -0.10/ -0.50
+shoreline_esptau           6.25/  7.71     3.46/  4.04     1.35/  1.16     0.10/ -0.50
+shoreline_odetable         5.84/  7.71     3.16/  4.04     1.14/  1.16    -0.04/ -0.50
+pp_constant                5.88/  7.71     2.71/  4.04     0.57/  1.16    -0.71/ -0.50
+pp_st                      4.34/  7.71     2.07/  4.04     0.50/  1.16    -0.51/ -0.50
+pp_diffusing               1.88/  7.71    -0.11/  4.04    -1.65/  1.16    -1.97/ -0.50
+pp_deformation             6.61/  7.71     2.90/  4.04     0.80/  1.16    -0.44/ -0.50
+pp_esptau                  7.40/  7.71     3.78/  4.04     1.03/  1.16    -0.28/ -0.50
+pp_odetable                6.87/  7.71     3.31/  4.04     0.82/  1.16    -0.36/ -0.50
+common bins per z: 6, 11, 12, 11;  M range at z=5.00: 7.42e+10 - 5.17e+11
 
 --- p1e4 ---
 combo                           z=5.00          z=3.00          z=1.50          z=0.00
-exceedance_constant        3.91/  8.14     2.07/  3.79     0.57/  1.28               -
-exceedance_st              3.08/  8.14     1.63/  3.79     0.45/  1.28               -
-exceedance_diffusing       1.77/  8.14    -0.06/  3.79    -3.68/  1.28               -
-exceedance_deformation     4.13/  8.14     2.19/  3.79     0.58/  1.28               -
-exceedance_esptau          4.66/  8.14     2.71/  3.79     1.13/  1.28               -
-exceedance_odetable        4.27/  8.14     2.32/  3.79     0.71/  1.28               -
-shoreline_constant         4.11/  8.14     2.37/  3.79     1.02/  1.28               -
-shoreline_st               3.32/  8.14     1.98/  3.79     0.94/  1.28               -
-shoreline_diffusing        2.97/  8.14     1.45/  3.79     0.38/  1.28               -
-shoreline_deformation      4.43/  8.14     2.68/  3.79     1.33/  1.28               -
-shoreline_esptau           4.90/  8.14     3.06/  3.79     1.63/  1.28               -
-shoreline_odetable         4.57/  8.14     2.79/  3.79     1.41/  1.28               -
-pp_constant                2.46/  8.14     1.08/  3.79     0.03/  1.28               -
-pp_st                      1.84/  8.14     0.92/  3.79     0.14/  1.28               -
-pp_diffusing               0.75/  8.14    -0.75/  3.79    -1.57/  1.28               -
-pp_deformation             2.91/  8.14     1.36/  3.79     0.44/  1.28               -
-pp_esptau                  3.07/  8.14     1.57/  3.79     0.55/  1.28               -
-pp_odetable                2.96/  8.14     1.39/  3.79     0.51/  1.28               -
-common bins per z: 7, 10, 11, 0;  M range at z=5.00: 7.42e+10 - 7.63e+11
+exceedance_constant        4.70/  9.12     2.58/  4.33     0.57/  1.28               -
+exceedance_st              3.70/  9.12     2.04/  4.33     0.45/  1.28               -
+exceedance_diffusing       2.02/  9.12     0.17/  4.33    -3.68/  1.28               -
+exceedance_deformation     3.42/  9.12     1.68/  4.33    -0.07/  1.28               -
+exceedance_esptau          3.86/  9.12     2.13/  4.33     0.44/  1.28               -
+exceedance_odetable        3.55/  9.12     1.80/  4.33     0.04/  1.28               -
+shoreline_constant         4.87/  9.12     2.85/  4.33     1.02/  1.28               -
+shoreline_st               3.91/  9.12     2.36/  4.33     0.94/  1.28               -
+shoreline_diffusing        3.46/  9.12     1.73/  4.33     0.38/  1.28               -
+shoreline_deformation      3.74/  9.12     2.18/  4.33     0.79/  1.28               -
+shoreline_esptau           4.12/  9.12     2.51/  4.33     1.02/  1.28               -
+shoreline_odetable         3.85/  9.12     2.28/  4.33     0.85/  1.28               -
+pp_constant                2.85/  9.12     1.40/  4.33     0.03/  1.28               -
+pp_st                      2.33/  9.12     1.08/  4.33     0.14/  1.28               -
+pp_diffusing               1.15/  9.12    -0.51/  4.33    -1.57/  1.28               -
+pp_deformation             3.30/  9.12     1.74/  4.33     0.44/  1.28               -
+pp_esptau                  3.59/  9.12     2.06/  4.33     0.55/  1.28               -
+pp_odetable                3.34/  9.12     1.87/  4.33     0.51/  1.28               -
+common bins per z: 9, 12, 11, 0;  M range at z=5.00: 7.42e+10 - 1.66e+12
 
 --- m1e4 ---
 combo                           z=5.00          z=3.00          z=1.50          z=0.00
 exceedance_constant                  -               -     2.61/  1.16     0.25/ -0.47
 exceedance_st                        -               -     2.09/  1.16    -0.34/ -0.47
 exceedance_diffusing                 -               -     3.09/  1.16     1.18/ -0.47
-exceedance_deformation               -               -     2.66/  1.16     0.06/ -0.47
-exceedance_esptau                    -               -     3.38/  1.16     0.61/ -0.47
-exceedance_odetable                  -               -     2.84/  1.16     0.18/ -0.47
+exceedance_deformation               -               -     1.59/  1.16    -0.09/ -0.47
+exceedance_esptau                    -               -     2.10/  1.16     0.34/ -0.47
+exceedance_odetable                  -               -     1.71/  1.16     0.01/ -0.47
 shoreline_constant                   -               -     2.77/  1.16     0.39/ -0.47
 shoreline_st                         -               -     2.71/  1.16     0.47/ -0.47
 shoreline_diffusing                  -               -     0.70/  1.16    -0.22/ -0.47
-shoreline_deformation                -               -     3.08/  1.16     0.37/ -0.47
-shoreline_esptau                     -               -     3.72/  1.16     0.77/ -0.47
-shoreline_odetable                   -               -     3.25/  1.16     0.47/ -0.47
+shoreline_deformation                -               -     1.91/  1.16     0.17/ -0.47
+shoreline_esptau                     -               -     2.36/  1.16     0.49/ -0.47
+shoreline_odetable                   -               -     2.03/  1.16     0.25/ -0.47
 pp_constant                          -               -     2.13/  1.16    -0.18/ -0.47
 pp_st                                -               -     2.10/  1.16     0.28/ -0.47
 pp_diffusing                         -               -    -1.19/  1.16    -1.90/ -0.47
@@ -171,15 +171,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant           6.53        2.36        0.39       -0.67
 exceedance_st                 4.95        1.78        0.14       -1.08
 exceedance_diffusing          2.50        0.97       -0.02       -0.76
-exceedance_deformation        7.00        2.58        0.35       -1.47
-exceedance_esptau             7.71        3.12        0.88       -0.38
-exceedance_odetable           7.22        2.72        0.48       -1.09
+exceedance_deformation        4.53        1.52       -0.12       -1.63
+exceedance_esptau             5.08        1.95        0.35       -0.57
+exceedance_odetable           4.70        1.63       -0.00       -1.23
 shoreline_constant            6.64        2.60        0.73       -0.21
 shoreline_st                  5.14        2.13        0.68       -0.11
 shoreline_diffusing           3.31        1.10        0.04       -0.49
-shoreline_deformation         7.15        2.91        0.95       -0.10
-shoreline_esptau              7.84        3.38        1.27        0.12
-shoreline_odetable            7.37        3.04        1.04       -0.02
+shoreline_deformation         4.75        1.91        0.52       -0.21
+shoreline_esptau              5.26        2.25        0.76       -0.04
+shoreline_odetable            4.91        2.01        0.58       -0.15
 pp_constant                   4.66        1.26       -0.28       -0.88
 pp_st                         3.66        1.14       -0.03       -0.52
 pp_diffusing                  1.44       -0.70       -1.90       -1.66
@@ -193,15 +193,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant           2.74        0.81       -0.56       -2.78
 exceedance_st                 2.15        0.61       -0.41       -1.54
 exceedance_diffusing          1.28       -0.88      -26.36           -
-exceedance_deformation        2.86        0.77       -1.01      -35.32
-exceedance_esptau             3.38        1.32       -0.10       -1.86
-exceedance_odetable           2.99        0.90       -0.77       -6.79
+exceedance_deformation        1.83        0.10       -1.55           -
+exceedance_esptau             2.27        0.62       -0.58       -2.78
+exceedance_odetable           1.95        0.22       -1.29      -27.42
 shoreline_constant            2.99        1.23        0.15       -0.58
 shoreline_st                  2.44        1.06        0.24       -0.28
 shoreline_diffusing           2.16        0.68       -0.13       -0.56
-shoreline_deformation         3.27        1.49        0.41       -0.29
-shoreline_esptau              3.67        1.80        0.65       -0.16
-shoreline_odetable            3.38        1.57        0.48       -0.22
+shoreline_deformation         2.31        0.94        0.12       -0.40
+shoreline_esptau              2.63        1.18        0.30       -0.31
+shoreline_odetable            2.41        1.01        0.18       -0.34
 pp_constant                   1.45        0.05       -0.81       -1.41
 pp_st                         1.15        0.08       -0.46       -0.89
 pp_diffusing                  0.18       -1.44       -1.57       -1.12
@@ -215,15 +215,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant          15.41        7.41        2.04        0.07
 exceedance_st                12.99        6.60        2.62       -1.84
 exceedance_diffusing             -           -       12.90        1.28
-exceedance_deformation           -        7.55        2.25       -0.81
-exceedance_esptau                -        8.37        3.15        0.24
-exceedance_odetable              -        7.76        2.47       -0.57
+exceedance_deformation       11.75        5.11        1.07       -0.68
+exceedance_esptau            12.56        5.91        1.78        0.12
+exceedance_odetable          12.03        5.32        1.23       -0.48
 shoreline_constant           15.45        7.56        2.31        0.21
 shoreline_st                 13.06        6.72        2.81        0.64
 shoreline_diffusing           4.76        1.73        0.40       -0.21
-shoreline_deformation            -        7.84        2.81        0.32
-shoreline_esptau                 -        8.61        3.48        0.73
-shoreline_odetable               -        8.04        2.98        0.44
+shoreline_deformation        11.91        5.41        1.73        0.11
+shoreline_esptau             12.71        6.11        2.23        0.46
+shoreline_odetable           12.17        5.61        1.86        0.22
 pp_constant                  12.94        5.83        1.25       -0.66
 pp_st                        10.99        5.50        1.97        0.26
 pp_diffusing                  3.77        0.39       -1.23       -1.66
@@ -240,15 +240,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant              -        5.33        1.56       -0.35
 exceedance_st                    -        4.06        1.14       -0.61
 exceedance_diffusing          2.59        1.09       -0.02       -0.78
-exceedance_deformation           -        5.72        1.72       -0.70
-exceedance_esptau                -        6.33        2.24       -0.02
-exceedance_odetable              -        5.90        1.84       -0.51
+exceedance_deformation        9.49        3.70        0.89       -0.94
+exceedance_esptau            10.16        4.22        1.32       -0.29
+exceedance_odetable           9.72        3.85        0.99       -0.76
 shoreline_constant               -        5.45        1.81        0.05
 shoreline_st                     -        4.26        1.52        0.11
 shoreline_diffusing           6.63        2.62        0.66       -0.33
-shoreline_deformation            -        5.88        2.09        0.19
-shoreline_esptau                 -        6.47        2.51        0.44
-shoreline_odetable               -        6.06        2.21        0.27
+shoreline_deformation            -        3.92        1.33       -0.01
+shoreline_esptau                 -        4.39        1.64        0.19
+shoreline_odetable               -        4.06        1.42        0.05
 pp_constant                  10.50        3.76        0.99       -0.53
 pp_st                         9.24        2.92        0.74       -0.16
 pp_diffusing                  4.70        0.23       -1.44       -2.16
@@ -262,15 +262,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant           8.05        3.53        0.87       -1.02
 exceedance_st                 6.31        2.79        0.68       -0.84
 exceedance_diffusing          2.59        0.43       -2.91           -
-exceedance_deformation        8.45        3.74        0.94       -1.84
-exceedance_esptau             9.10        4.34        1.47       -0.60
-exceedance_odetable           8.67        3.90        1.07       -1.45
+exceedance_deformation        5.97        2.45        0.22       -2.48
+exceedance_esptau             6.49        2.90        0.70       -1.00
+exceedance_odetable           6.14        2.57        0.34       -2.00
 shoreline_constant            8.15        3.76        1.28       -0.17
 shoreline_st                  6.47        3.06        1.14        0.03
 shoreline_diffusing           5.48        2.25        0.53       -0.39
-shoreline_deformation         8.61        4.08        1.60        0.09
-shoreline_esptau                 -        4.60        1.92        0.28
-shoreline_odetable            8.82        4.23        1.69        0.17
+shoreline_deformation         6.20        2.86        0.98       -0.09
+shoreline_esptau              6.68        3.22        1.23        0.05
+shoreline_odetable            6.35        2.96        1.06       -0.04
 pp_constant                   5.79        2.18        0.44       -0.97
 pp_st                         4.97        1.68        0.31       -0.58
 pp_diffusing                  3.05       -0.03       -1.57       -1.56
@@ -284,15 +284,15 @@ combo                       z=5.00      z=3.00      z=1.50      z=0.00
 exceedance_constant              -        9.74        2.81        0.26
 exceedance_st                    -        6.62        1.75       -0.23
 exceedance_diffusing             -        5.45        2.31        1.07
-exceedance_deformation           -           -        2.93        0.11
-exceedance_esptau                -           -        3.61        0.61
-exceedance_odetable              -           -        3.11        0.23
+exceedance_deformation           -        6.06        1.79       -0.05
+exceedance_esptau                -        6.69        2.25        0.36
+exceedance_odetable              -        6.22        1.90        0.05
 shoreline_constant               -        9.95        2.93        0.41
 shoreline_st                     -           -        2.33        0.36
 shoreline_diffusing           7.81        3.03        0.82       -0.24
-shoreline_deformation            -           -        3.20        0.40
-shoreline_esptau                 -           -        3.83        0.77
-shoreline_odetable               -           -        3.37        0.49
+shoreline_deformation            -        6.31        2.01        0.19
+shoreline_esptau                 -        6.97        2.43        0.48
+shoreline_odetable               -        6.50        2.12        0.26
 pp_constant                      -        8.62        2.68       -0.19
 pp_st                            -        5.71        1.77        0.19
 pp_diffusing                  6.11        1.26       -1.23       -1.88
@@ -309,15 +309,15 @@ combo                     z=5.00    z=3.00    z=1.50    z=0.00      z>=1.5   spr
 exceedance_constant        1.009     1.006     1.007     1.029       1.007    0.003
 exceedance_st              0.792     0.808     0.835     0.784       0.808    0.042
 exceedance_diffusing       0.330     0.428     0.423     0.398       0.423    0.099
-exceedance_deformation     1.057     1.060     1.052     0.725       1.057    0.008
-exceedance_esptau          1.144     1.195     1.280     1.575       1.195    0.137
-exceedance_odetable        1.082     1.099     1.113     0.945       1.099    0.031
+exceedance_deformation     0.744     0.745     0.736     0.408       0.744    0.010
+exceedance_esptau          0.809     0.839     0.912     1.116       0.839    0.104
+exceedance_odetable        0.763     0.772     0.775     0.603       0.772    0.012
 shoreline_constant         1.020     1.032     1.104     1.491       1.032    0.084
 shoreline_st               0.812     0.861     1.006     1.628       0.861    0.194
 shoreline_diffusing        0.553     0.578     0.639     0.931       0.578    0.087
-shoreline_deformation      1.080     1.113     1.250     1.810       1.113    0.170
-shoreline_esptau           1.156     1.239     1.418     2.197       1.239    0.263
-shoreline_odetable         1.104     1.150     1.295     1.915       1.150    0.191
+shoreline_deformation      0.765     0.799     0.916     1.447       0.799    0.151
+shoreline_esptau           0.832     0.884     1.056     1.722       0.884    0.224
+shoreline_odetable         0.784     0.825     0.949     1.530       0.825    0.165
 pp_constant                0.799     0.749     0.699     0.621       0.749    0.100
 pp_st                      0.625     0.635     0.682     0.940       0.635    0.057
 pp_diffusing               0.376     0.253     0.017    -0.885       0.253    0.359
@@ -330,15 +330,15 @@ combo                     z=5.00    z=3.00    z=1.50    z=0.00      z>=1.5   spr
 exceedance_constant        0.563     0.670     0.754     0.551       0.670    0.191
 exceedance_st              0.476     0.581     0.676     0.575       0.581    0.200
 exceedance_diffusing       0.287     0.196    -1.178         -       0.196    1.464
-exceedance_deformation     0.577     0.685     0.763     0.032       0.685    0.186
-exceedance_esptau          0.636     0.785     0.955     0.996       0.785    0.319
-exceedance_odetable        0.593     0.711     0.783     0.110       0.711    0.190
+exceedance_deformation     0.449     0.518     0.513     0.059       0.513    0.069
+exceedance_esptau          0.492     0.597     0.688     0.561       0.597    0.196
+exceedance_odetable        0.462     0.539     0.557    -0.034       0.539    0.095
 shoreline_constant         0.580     0.722     0.894     1.285       0.722    0.314
 shoreline_st               0.485     0.638     0.841     1.535       0.638    0.355
 shoreline_diffusing        0.444     0.515     0.593     0.881       0.515    0.148
-shoreline_deformation      0.606     0.775     1.019     1.703       0.775    0.412
-shoreline_esptau           0.650     0.860     1.156     1.988       0.860    0.506
-shoreline_odetable         0.622     0.798     1.058     1.807       0.798    0.437
+shoreline_deformation      0.468     0.601     0.780     1.358       0.601    0.311
+shoreline_esptau           0.506     0.666     0.878     1.562       0.666    0.372
+shoreline_odetable         0.479     0.620     0.811     1.435       0.620    0.331
 pp_constant                0.398     0.470     0.505     0.352       0.470    0.107
 pp_st                      0.333     0.409     0.506     0.565       0.409    0.173
 pp_diffusing               0.274     0.162     0.020    -0.502       0.162    0.254
@@ -351,15 +351,15 @@ combo                     z=5.00    z=3.00    z=1.50    z=0.00      z>=1.5   spr
 exceedance_constant        2.241     2.156     1.496     1.483       2.156    0.745
 exceedance_st              1.916     1.764     1.079     0.908       1.764    0.837
 exceedance_diffusing           -     0.626     1.905     4.129       1.265    1.279
-exceedance_deformation     2.464     2.285     1.595     1.292       2.285    0.869
-exceedance_esptau              -     2.570     1.954     2.221       2.262    0.616
-exceedance_odetable        2.522     2.419     1.723     1.476       2.419    0.800
+exceedance_deformation     1.697     1.366     1.095     0.973       1.366    0.602
+exceedance_esptau          1.806     1.588     1.277     1.671       1.588    0.528
+exceedance_odetable        1.734     1.473     1.138     1.247       1.473    0.597
 shoreline_constant         2.248     2.275     1.612     1.835       2.248    0.664
 shoreline_st               1.926     2.052     1.394     1.856       1.926    0.657
 shoreline_diffusing        0.676     0.656     0.690     1.005       0.676    0.034
-shoreline_deformation          -     2.447     1.801     2.058       2.124    0.645
-shoreline_esptau               -     2.715     2.193     2.572       2.454    0.522
-shoreline_odetable             -     2.508     1.976     2.189       2.242    0.532
+shoreline_deformation      1.718     1.497     1.235     1.646       1.497    0.483
+shoreline_esptau           1.888     1.723     1.415     2.035       1.723    0.472
+shoreline_odetable         1.754     1.609     1.283     1.738       1.609    0.471
 pp_constant                1.856     1.960     1.282     1.121       1.856    0.678
 pp_st                      1.634     1.717     0.994     1.339       1.634    0.724
 pp_diffusing               0.512     0.362     0.078    -1.109       0.362    0.435

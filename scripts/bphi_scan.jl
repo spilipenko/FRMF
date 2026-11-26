@@ -63,13 +63,18 @@ function generator_for(ic, cosmo, A)
     return (N,L,Aa,c; seed=42, anti=false) -> generate_fk_field(N,L,Aa,c,F; seed=seed, zero_pad=false)
 end
 
-function barrier_for(name::String)
+# Sheth-Mo-Tormen height calibration sqrt(a)=sqrt(0.707)=0.8408, applied to the three ellipsoidal
+# barriers (deformation/esptau/odetable) in the field-counting methods (exceedance/shoreline),
+# matching total_comparison.jl. peak-patch counts peaks and keeps factor=1.0.
+const ELL_FACTOR = 0.84
+
+function barrier_for(name::String, factor::Float64)
     name == "constant"    && return ConstantBarrier()
     name == "st"          && return STBarrier()
     name == "diffusing"   && return DiffusingBarrier()
-    name == "deformation" && return DeformationBarrier(1.0)
-    name == "esptau"      && return ESPTauBarrier()
-    name == "odetable"    && return ODETableBarrier(1.0)
+    name == "deformation" && return DeformationBarrier(factor)
+    name == "esptau"      && return ESPTauBarrier(0.5, factor)
+    name == "odetable"    && return ODETableBarrier(factor)
     error("unknown barrier $name")
 end
 
@@ -92,7 +97,7 @@ function run_unit(ic, d, combo, iz)
     cosmo = cosmo_for(d); A = normalize_amplitude(cosmo)
     gen = generator_for(ic, cosmo, A)
     method, barrier = String.(split(combo, "_", limit=2))
-    b = barrier_for(barrier)
+    b = barrier_for(barrier, isfrmf_combo(combo) ? ELL_FACTOR : 1.0)
     kw = (n_R=N_R, Nreal=NREAL, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     @printf("unit %s dln=%+.2f (sigma8=%.5f) %s iz=%d\n", ic, d, cosmo.sigma8, combo, iz); flush(stdout)
     t = @elapsed r = if method == "exceedance"
