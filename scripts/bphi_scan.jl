@@ -68,6 +68,14 @@ end
 # matching total_comparison.jl. peak-patch counts peaks and keeps factor=1.0.
 const ELL_FACTOR = 0.84
 
+# Extra fc-tagged combos (the fc-scan best fits) with a custom barrier factor. The tag encodes
+# the factor ("f095" = 0.95, "f060" = 0.60). isfrmf_combo decides the method path from the method
+# prefix (pp = catalogue, shoreline = field-counting), exactly as for the standard combos.
+const EXTRA_COMBOS = Dict(
+    "pp_odetable_f095"        => ("pp",        "odetable", 0.95),
+    "shoreline_odetable_f060" => ("shoreline", "odetable", 0.60),
+)
+
 function barrier_for(name::String, factor::Float64)
     name == "constant"    && return ConstantBarrier()
     name == "st"          && return STBarrier()
@@ -86,6 +94,10 @@ function allunits()
         if isfrmf_combo(combo); push!(u, (ic, d, combo, 0))
         else; for iz in 1:length(ZS); push!(u, (ic, d, combo, iz)); end; end
     end
+    for ic in ICS, d in DMAIN, combo in keys(EXTRA_COMBOS)
+        if isfrmf_combo(combo); push!(u, (ic, d, combo, 0))
+        else; for iz in 1:length(ZS); push!(u, (ic, d, combo, iz)); end; end
+    end
     u
 end
 isdone(u) = isfile(joinpath(PARTDIR, unitname(u...)))
@@ -96,8 +108,13 @@ function run_unit(ic, d, combo, iz)
     isfile(out) && (println("already done: ", basename(out)); return)
     cosmo = cosmo_for(d); A = normalize_amplitude(cosmo)
     gen = generator_for(ic, cosmo, A)
-    method, barrier = String.(split(combo, "_", limit=2))
-    b = barrier_for(barrier, isfrmf_combo(combo) ? ELL_FACTOR : 1.0)
+    method, barrier, factor = if haskey(EXTRA_COMBOS, combo)
+        EXTRA_COMBOS[combo]
+    else
+        m, b = String.(split(combo, "_", limit=2))
+        (m, b, isfrmf_combo(combo) ? ELL_FACTOR : 1.0)
+    end
+    b = barrier_for(barrier, factor)
     kw = (n_R=N_R, Nreal=NREAL, seed=1, generator=gen, fftw_threads=8, to_device=to_dev)
     @printf("unit %s dln=%+.2f (sigma8=%.5f) %s iz=%d\n", ic, d, cosmo.sigma8, combo, iz); flush(stdout)
     t = @elapsed r = if method == "exceedance"

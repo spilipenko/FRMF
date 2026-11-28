@@ -31,6 +31,9 @@ const ICS     = ["gaussian", "p1e4", "m1e4"]
 const BARRIERS     = ["constant", "st", "diffusing", "deformation", "esptau", "odetable"]
 const METHOD_NAMES = ["exceedance", "shoreline", "pp"]
 const COMBOS = [m * "_" * b for m in METHOD_NAMES for b in BARRIERS]
+# Extra fc-tagged combos (the fc-scan best fits), matching bphi_scan.jl's EXTRA_COMBOS tags.
+const EXTRA_COMBOS = ["pp_odetable_f095", "shoreline_odetable_f060"]
+const ALL_COMBOS = vcat(COMBOS, EXTRA_COMBOS)
 isfrmf_combo(c) = any(m -> startswith(c, m * "_"), METHOD_NAMES[1:2])
 const DMAIN  = 0.05
 const L_BOX  = 100.0
@@ -82,7 +85,7 @@ end
 
 # ---------------------------------------------------------------- collect
 res = Dict{Tuple{String,String,Int},NamedTuple}()
-for ic in ICS, combo in COMBOS, iz in 1:length(ZS)
+for ic in ICS, combo in ALL_COMBOS, iz in 1:length(ZS)
     r = bphi(ic, combo, iz, DMAIN)
     r === nothing || (res[(ic, combo, iz)] = r)
 end
@@ -146,7 +149,7 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
         @printf(io, "%-22s", "combo")
         for z in ZS; @printf(io, "  %14s", @sprintf("z=%.2f", z)); end
         println(io)
-        for combo in COMBOS
+        for combo in ALL_COMBOS
             @printf(io, "%-22s", combo)
             for iz in 1:length(ZS)
                 if haskey(res, (ic, combo, iz))
@@ -175,11 +178,11 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
         println(io)
         common = Dict{Int,Vector{Int}}()
         for iz in 1:length(ZS)
-            have = [res[(ic, combo, iz)].b for combo in COMBOS if haskey(res, (ic, combo, iz))]
+            have = [res[(ic, combo, iz)].b for combo in ALL_COMBOS if haskey(res, (ic, combo, iz))]
             common[iz] = isempty(have) ? Int[] :
                 [i for i in eachindex(Mgrid) if all(b -> isfinite(b[i]), have)]
         end
-        for combo in COMBOS
+        for combo in ALL_COMBOS
             @printf(io, "%-22s", combo)
             for iz in 1:length(ZS)
                 ok = common[iz]
@@ -207,7 +210,7 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
             @printf(io, "\n--- %s ---\n%-22s", ic, "combo")
             for z in ZS; @printf(io, "  %10s", @sprintf("z=%.2f", z)); end
             println(io)
-            for combo in COMBOS
+            for combo in ALL_COMBOS
                 @printf(io, "%-22s", combo)
                 for iz in 1:length(ZS)
                     if haskey(res, (ic, combo, iz)) && isfinite(res[(ic, combo, iz)].b[iref])
@@ -235,7 +238,7 @@ open(joinpath(OUT, "bphi_summary.txt"), "w") do io
         @printf(io, "\n--- %s ---\n%-22s", ic, "combo")
         for z in ZS; @printf(io, "  %8s", @sprintf("z=%.2f", z)); end
         @printf(io, "   %9s %8s\n", "z>=1.5", "spread")
-        for combo in COMBOS
+        for combo in ALL_COMBOS
             @printf(io, "%-22s", combo); per = Float64[]
             for iz in 1:length(ZS)
                 if haskey(res, (ic, combo, iz))
