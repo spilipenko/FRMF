@@ -300,7 +300,7 @@ function bphi_devs(spec)
             fr = BP.b[(ic, combo, iz)]
             r = ic == "gaussian" ? BP.nu2m1[iz] : sb.b[argmin(abs.(sb.z .- BP.z[iz])), :]
             for i in eachindex(BP.M)
-                (ok(r[i]) && ok(fr[i])) || continue
+                (isfinite(r[i]) && isfinite(fr[i])) || continue   # b_phi can be negative
                 push!(devs, abs(fr[i] - r[i]))
             end
         end
@@ -377,6 +377,26 @@ function pin_ratio_devs()
     (devs, nnan, ngood)
 end
 
+# PINOCCHIO b_phi deviation |b_phi_PIN - b_phi_sim| (N-body sigma_8 ladder as reference)
+function pin_bphi_devs()
+    devs = Float64[]
+    PINB = h5open(joinpath(T, "pin_bphi.h5"), "r") do f
+        (M=read(f["M"]), z=read(f["z"]),
+         b=Dict("p1e4"=>read(f["bphi_p1e4"]), "m1e4"=>read(f["bphi_m1e4"])))
+    end
+    for ic in ("p1e4","m1e4")
+        sb = sim_bphi(ic); pb = PINB.b[ic]
+        for iz in 1:length(PINB.z)
+            r = sb.b[argmin(abs.(sb.z .- PINB.z[iz])), :]
+            for i in eachindex(PINB.M)
+                (isfinite(r[i]) && isfinite(pb[iz,i])) || continue
+                push!(devs, abs(pb[iz,i] - r[i]))
+            end
+        end
+    end
+    devs
+end
+
 # ---- output -------------------------------------------------------------------------------
 fmtfac(x) = x < 10   ? @sprintf("%.2f", x) :
             x < 100  ? @sprintf("%.1f", x) :
@@ -425,7 +445,10 @@ function emit(io)
     rdevs, rnn, rng = pin_ratio_devs()
     pmed, pmx, pfail = stat3(pdevs, pnn, png, fmtfac)
     rmed, rmx, rfail = stat3(rdevs, rnn, rng, fmtfac)
-    println(io, "PINOCCHIO & $(pmed) / $(pmx) / $(pfail) & $(rmed) / $(rmx) / $(rfail) & -- \\\\")
+    bdevs = pin_bphi_devs()
+    bmed = isempty(bdevs) ? "-" : fmtabs(median(bdevs))
+    bmx  = isempty(bdevs) ? "-" : fmtabs(maximum(bdevs))
+    println(io, "PINOCCHIO & $(pmed) / $(pmx) / $(pfail) & $(rmed) / $(rmx) / $(rfail) & $(bmed) / $(bmx) \\\\")
     println(io, "\\hline")
     println(io, "\\end{tabular}")
 end
