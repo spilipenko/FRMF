@@ -210,6 +210,18 @@ The full physics and mathematics specification is in `FRMF_project.md`.
 - Grossi et al. (2007) — all-orders PNG HMF integral
 - Angulo & Pontzen (2016) — paired realizations for variance suppression
 - Baldi et al. (2024, JCAP) — tanh running f_NL model and MVJ Eq. (4.1)
+- Bezanson et al. (2017) — Julia: A fresh approach to numerical computing
+- Frigo & Johnson (2005) — The design and implementation of FFTW3
+- Rackauckas & Nie (2017) — DifferentialEquations.jl
+- The HDF Group — Hierarchical Data Format version 5
+
+## Software
+
+FRMF is implemented in the Julia programming language (Bezanson et al. 2017), making use of
+FFTW (Frigo & Johnson 2005) for fast Fourier transforms, OrdinaryDiffEq.jl (Rackauckas & Nie
+2017) for the ellipsoidal-collapse ODE integration, and HDF5 (The HDF Group) for data storage.
+Other Julia packages used include QuadGK, LoopVectorization, SpecialFunctions, ProgressMeter,
+PythonPlot and IJulia.
 
 ## AI usage
 
