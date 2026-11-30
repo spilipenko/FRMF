@@ -56,7 +56,7 @@ function sim_bphi(v)
         npair[iz,iM] = length(vals)
         isempty(vals) && continue
         b[iz,iM] = mean(vals)
-        length(vals) > 1 && (bstd[iz,iM] = std(vals)/sqrt(length(vals)))
+        length(vals) > 1 && (bstd[iz,iM] = std(vals))
     end
     (M=M, z=z, b=b, bstd=bstd, npair=npair, seeds=collect(common))
 end

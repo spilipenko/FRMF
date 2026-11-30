@@ -68,7 +68,7 @@ function load_sim_data(variant::String)
         end
         isempty(vals) && continue
         b_sim[iz, iM] = mean(vals)
-        length(vals) > 1 && (bstd_sim[iz, iM] = std(vals) / sqrt(length(vals)))
+        length(vals) > 1 && (bstd_sim[iz, iM] = std(vals))
     end
     return (M=M_m, z=z_m, b=b_sim, bstd=bstd_sim)
 end

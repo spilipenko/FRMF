@@ -124,7 +124,7 @@ function load_sim_bphi(variant)
         end
         isempty(vals) && continue
         b[iz,iM] = mean(vals)
-        length(vals) > 1 && (bstd[iz,iM] = std(vals)/sqrt(length(vals)))
+        length(vals) > 1 && (bstd[iz,iM] = std(vals))
     end
     (M=M_m, z=z_m, b=b, bstd=bstd)
 end
