@@ -210,3 +210,17 @@ The full physics and mathematics specification is in `FRMF_project.md`.
 - Grossi et al. (2007) — all-orders PNG HMF integral
 - Angulo & Pontzen (2016) — paired realizations for variance suppression
 - Baldi et al. (2024, JCAP) — tanh running f_NL model and MVJ Eq. (4.1)
+
+## AI usage
+
+FRMF was developed with assistance from large language models. For transparency, the models and
+harnesses used are recorded here:
+
+- **Claude Opus 5** and **Claude Sonnet 5** (Anthropic), via **Claude Code** — used for code
+  generation, refactoring, debugging, tests, and documentation during the bulk of the project's
+  development.
+- **DeepSeek V4 Pro**, via the **OpenCode** agent harness — used for the final public-release
+  preparation (accuracy tables, comparison figures, and release cleanup).
+
+All model output was reviewed, tested, and corrected by the project author before being committed;
+the models acted as coding assistants rather than as independent authors.
