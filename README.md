@@ -214,6 +214,7 @@ The full physics and mathematics specification is in `FRMF_project.md`.
 - Frigo & Johnson (2005) — The design and implementation of FFTW3
 - Rackauckas & Nie (2017) — DifferentialEquations.jl
 - The HDF Group — Hierarchical Data Format version 5
+- Karpathy (2026) — LLM Wiki: a pattern for building personal knowledge bases using LLMs
 
 ## Software
 
@@ -229,8 +230,9 @@ FRMF was developed with assistance from large language models. For transparency,
 harnesses used are recorded here:
 
 - **Claude Opus 5** and **Claude Sonnet 4.6** (Anthropic), via **Claude Code** — used for code
-  generation, refactoring, debugging, tests, and documentation during the bulk of the project's
-  development.
+  generation, refactoring, debugging, tests, documentation, and gathering related literature
+  (using the [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)
+  pattern, Karpathy 2026) during the bulk of the project's development.
 - **DeepSeek V4 Pro**, via the **OpenCode** agent harness — used for the final public-release
   preparation (accuracy tables, comparison figures, and release cleanup).
 
