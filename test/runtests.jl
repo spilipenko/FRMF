@@ -293,10 +293,10 @@ end
     @test rho_bar_m(c2) == rho_bar_m(c)            # same mass grid
 
     N, L, nR, seed = 48, 40.0, 12, 3
-    for (tag, mk) in (("P1", () -> ConstantBarrier()),
-                      ("P2", () -> ESPTauBarrier(0.5)),
-                      ("P3", () -> DeformationBarrier(1.0)),
-                      ("P4", () -> ODETableBarrier(1.0)))
+    for (tag, mk) in (("pp_constant",  () -> ConstantBarrier()),
+                      ("pp_esptau",    () -> ESPTauBarrier(0.5)),
+                      ("pp_deformation", () -> DeformationBarrier(1.0)),
+                      ("pp_odetable",  () -> ODETableBarrier(1.0)))
         r1 = compute_pp(N, L, z,   c;  n_R=nR, barrier=mk(), Nreal=1, seed=seed)
         r2 = compute_pp(N, L, 0.0, c2; n_R=nR, barrier=mk(), Nreal=1, seed=seed)
         @test r1.n_halos_mean == r2.n_halos_mean
@@ -1292,7 +1292,7 @@ end
     # Deterministic: same seed gives same result
     re2 = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ODETableBarrier())
     @test re.f == re2.f
-    # Different from constant-barrier and from Method E's Sandvik barrier (Sec 12.7:
+    # Different from constant-barrier and from the Sandvik (deformation) barrier (Sec 12.7:
     # the two closed-form thresholds differ by a few percent even where Sandvik is most
     # accurate, so the resulting fields differ)
     rc = compute_shoreline(N, L, 0.0, cosmo; n_R=8, seed=1, Nreal=1, barrier=ConstantBarrier())
@@ -1540,7 +1540,7 @@ end
     r2b = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ESPTauBarrier())
     @test r2.n == r2b.n   # deterministic
 
-    # P3: DeformationBarrier (reused verbatim from Method E -- no new barrier code)
+    # DeformationBarrier (reused verbatim from the shoreline deformation barrier -- no new barrier code)
     r3 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=DeformationBarrier())
     @test r3.barrier_name == "deformation(factor=1.0)"
     @test length(r3.n) == 10
@@ -1555,13 +1555,13 @@ end
     @test r3_lo.barrier_name == "deformation(factor=0.84)"
     @test r3_lo.n_halos_mean >= r3.n_halos_mean   # lower threshold -> more (or equal) halos
 
-    # P2/P3 thresholds are >= P1's constant delta_c everywhere (tr[Psibar^2] >= 0 and the
-    # Sandvik asphericity corrections are both >= 0), so on the same field they should
-    # never accept more halos than P1.
+    # The ESPTau / Deformation thresholds are >= the constant barrier's delta_c everywhere
+    # (tr[Psibar^2] >= 0 and the Sandvik asphericity corrections are both >= 0), so on the same
+    # field they should never accept more halos than the constant barrier.
     @test r2.n_halos_mean <= r1.n_halos_mean
     @test r3.n_halos_mean <= r1.n_halos_mean
 
-    # P4: ODETableBarrier (reuses Method E2's closed-form T(u,s) fit -- no new barrier code)
+    # ODETableBarrier (reuses the shoreline ODE-table barrier's closed-form T(u,s) fit -- no new barrier code)
     r4 = compute_pp(N, L, 0.0, cosmo; n_R=10, seed=1, Nreal=1, f_min=0.2, barrier=ODETableBarrier())
     @test r4.barrier_name == "odetable(factor=1.0)"
     @test length(r4.n) == 10
@@ -1755,13 +1755,14 @@ end
     @test rc.radius_mode === :current
     @test sum(r.n .* r.M) >= sum(rc.n .* rc.M) * (1 - 1e-12)
 
-    # The barrier stays pluggable, as for compute_pp: PR1 (spherical) must admit at least as
-    # many halos as PR4, whose T(u,s) >= 1 can only raise the threshold.
+    # The barrier stays pluggable, as for compute_pp: the constant (spherical) barrier must admit
+    # at least as many halos as the ODE-table barrier, whose T(u,s) >= 1 can only raise the threshold.
     r1 = compute_pp(N, L, z, c; n_R=nR, barrier=ConstantBarrier(), Nreal=1, seed=seed)
     @test r1.n_halos_mean >= r.n_halos_mean
 
-    # Growth consistency, as for P1-P4: n(M) at z must equal n(M) at z=0 in a cosmology with
-    # sigma_8 -> sigma_8*D(z). Catches a stray D(z) anywhere in the new acceptance path.
+    # Growth consistency, as for the peak-radius barriers above: n(M) at z must equal n(M) at z=0
+    # in a cosmology with sigma_8 -> sigma_8*D(z). Catches a stray D(z) anywhere in the new
+    # acceptance path.
     D  = growth_factor(z, c)
     c2 = CosmologyParams(c.Omega_m, c.Omega_b, c.h, c.n_s, c.sigma8*D, c.Delta_c)
     rz = compute_pp(N, L, 0.0, c2; n_R=nR, barrier=ODETableBarrier(1.0), Nreal=1, seed=seed)

@@ -1,4 +1,4 @@
-# scripts/nr_convergence_pr4.jl
+# scripts/nr_convergence_pp_odetable.jl
 # Does sub-grid interpolation of Rmax remove peak-radius's dependence on the filter count n_R?
 #
 # compute_pp (peak-radius) floors each peak's barrier crossing to the filter grid unless `interpolate=true`. That
@@ -16,7 +16,7 @@
 # The headline metric is the integrated abundance n(>M) above fixed mass cuts, which is
 # independent of the binning and so comparable across different n_R directly.
 #
-# Usage: JULIA_NUM_THREADS=16 julia --project=. scripts/nr_convergence_pr4.jl [out.h5]
+# Usage: JULIA_NUM_THREADS=16 julia --project=. scripts/nr_convergence_pp_odetable.jl [out.h5]
 #   FRMF_NR_GPU=1 to run on GPU (requires AMDGPU in the environment).
 
 using Printf, Statistics, HDF5
@@ -30,7 +30,7 @@ end
 to_dev = USE_GPU ? AMDGPU.ROCArray : identity
 
 outfile = length(ARGS) >= 1 ? ARGS[1] :
-          joinpath(@__DIR__, "..", "results", "comparison", "nr_convergence_pr4.h5")
+          joinpath(@__DIR__, "..", "results", "comparison", "nr_convergence_pp_odetable.h5")
 mkpath(dirname(outfile))
 
 const N_RUN = parse(Int, get(ENV, "FRMF_NR_N", "512"))

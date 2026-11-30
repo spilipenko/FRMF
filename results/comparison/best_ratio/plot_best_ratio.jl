@@ -9,7 +9,7 @@
 # Curves per panel:
 #   simulation                  black points + box-to-box scatter band (as in the MF figures)
 #   peak-patch + ODE table      thick red   (barrier-height factor f_c = 0.95)
-#   shoreline + ODE table       thick blue  (f_c = 0.84, the old "E2mod" value)
+#   shoreline + ODE table       thick blue  (f_c = 0.84)
 #   shoreline + ODE table       thick green (f_c = 0.60)
 #   LV / MVJ / Grossi           thin grey   (LoVerde / Matarrese-Verde-Jimenez / Grossi)
 #

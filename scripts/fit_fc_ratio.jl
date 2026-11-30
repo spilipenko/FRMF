@@ -35,8 +35,8 @@ mkpath(outdir)
 
 # Resolution floor (as in fit_fc.jl).
 const MCUT = parse(Float64, get(ENV, "FRMF_FIT_MCUT", "3.0"))
-# shoreline x odetable also has a genuine f=0.84 run (the old E2mod column).
-const EXTRA_E2 = 0.84
+# shoreline x odetable also has a genuine f=0.84 run (stored as shoreline_odetable_f840 in parts/).
+const F084 = 0.84
 const SIMF = Dict(("baldi","gaussian")=>"sim_baldi_tab_gaussian.h5",
                   ("baldi","p1e4")=>"sim_baldi_tab_fnl_tanh_p1e4.h5",
                   ("baldi","m1e4")=>"sim_baldi_tab_fnl_tanh_m1e4.h5",
@@ -70,7 +70,7 @@ function load_method(set, ic, m, f, nz)
             return (M=Mref, n=acc, s=fill(NaN, size(acc)...))
         end
     end
-    if m == "shoreline_odetable" && f == EXTRA_E2
+    if m == "shoreline_odetable" && f == F084
         p = joinpath(P, "$(set)_$(ic)_shoreline_odetable_f$(ftag(f))_z0.h5"); isfile(p) || return nothing
         return h5open(p,"r") do h
             (M=read(h["M"]), n=read(h["n"]), s=fill(NaN, size(read(h["n"]))...))

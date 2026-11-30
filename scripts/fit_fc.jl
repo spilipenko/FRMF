@@ -40,10 +40,10 @@ const FACTORS = [0.80, 0.90, 1.00, 1.10]
 # converged to 2-4%; it is tunable because at L=500 that cut removes every z>=3 bin (M_min there
 # is already 9.3e12 and the z=3 mass function barely reaches 3x it).
 const MCUT = parse(Float64, get(ENV, "FRMF_FIT_MCUT", "3.0"))
-# shoreline x odetable also has a genuine f=0.84 run (formerly the E2mod column of the main
-# comparison, now stored as shoreline_odetable_f840 in parts/). Folding it in costs nothing and
-# tightens the interpolation exactly where the minimum is expected.
-const EXTRA_E2 = 0.84
+# shoreline x odetable also has a genuine f=0.84 run (stored as shoreline_odetable_f840 in
+# parts/). Folding it in costs nothing and tightens the interpolation exactly where the minimum
+# is expected.
+const F084 = 0.84
 const SIMF = Dict(("baldi","gaussian")=>"sim_baldi_tab_gaussian.h5",
                   ("baldi","p1e4")=>"sim_baldi_tab_fnl_tanh_p1e4.h5",
                   ("baldi","m1e4")=>"sim_baldi_tab_fnl_tanh_m1e4.h5",
@@ -76,7 +76,7 @@ function load_method(set, ic, m, f, nz)
             return (M=Mref, n=acc, s=fill(NaN, size(acc)...))
         end
     end
-    if m == "shoreline_odetable" && f == EXTRA_E2
+    if m == "shoreline_odetable" && f == F084
         # The f=0.84 node was reused from the old main comparison and carries no n_std column.
         p = joinpath(P, "$(set)_$(ic)_shoreline_odetable_f$(ftag(f))_z0.h5"); isfile(p) || return nothing
         return h5open(p,"r") do h

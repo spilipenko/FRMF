@@ -1,9 +1,9 @@
-# scripts/plot_nr_convergence_pr4.jl
+# scripts/plot_nr_convergence_pp_odetable.jl
 # Does sub-grid interpolation of Rmax remove peak-radius (ODE table)'s n_R dependence?
 # Left column: mass functions at each n_R. Right: integrated abundance above fixed cuts vs n_R,
 # which is binning-independent and so the honest way to compare different filter grids.
 #
-# Usage: julia --project=. scripts/plot_nr_convergence_pr4.jl [outdir]
+# Usage: julia --project=. scripts/plot_nr_convergence_pp_odetable.jl [outdir]
 
 using HDF5, Printf, Statistics
 using PythonPlot
@@ -13,12 +13,12 @@ R = joinpath(@__DIR__, "..", "results", "comparison")
 outdir = length(ARGS) >= 1 ? ARGS[1] : R
 mkpath(outdir)
 
-ZS, NRS, ITP, Nn, Ll = h5open(joinpath(R,"nr_convergence_pr4.h5"),"r") do f
+ZS, NRS, ITP, Nn, Ll = h5open(joinpath(R,"nr_convergence_pp_odetable.h5"),"r") do f
     (read(f["z"]), read(f["n_R_list"]), read(f["interp"]),
      read(HDF5.attributes(f)["N"]), read(HDF5.attributes(f)["L"]))
 end
 key(itp, nr, iz) = "$(itp ? "interp" : "floor")_nR$(nr)_z$(iz)"
-dat = h5open(joinpath(R,"nr_convergence_pr4.h5"),"r") do f
+dat = h5open(joinpath(R,"nr_convergence_pp_odetable.h5"),"r") do f
     Dict((itp,nr,iz) => (M=read(f[key(itp,nr,iz)]["M"]), n=read(f[key(itp,nr,iz)]["n"]),
                          halos=read(HDF5.attributes(f[key(itp,nr,iz)])["halos"]))
          for itp in ITP, nr in NRS, iz in 1:length(ZS))
@@ -55,7 +55,7 @@ for (iz, z) in enumerate(ZS)
                 label = itp ? "\$n_R\$=$nr interp" : "\$n_R\$=$nr floored")
     end
     ax.set_xscale("log"); ax.set_yscale("log")
-    ax.set_title(@sprintf("PR4 mass function, \$z=%.0f\$", z), fontsize=11)
+    ax.set_title(@sprintf("peak-radius (ODE table) mass function, \$z=%.0f\$", z), fontsize=11)
     ax.grid(true, which="major", alpha=0.25)
     ax.set_ylabel("\$n(M)\\ [h^3{\\rm Mpc}^{-3}{\\rm dln}M^{-1}]\$")
     iz == 2 && ax.set_xlabel("\$M\\ [h^{-1}M_\\odot]\$")
@@ -83,7 +83,7 @@ for (iz, z) in enumerate(ZS)
 
     # --- right: the two metrics that need no binning at all ---
     ax3 = fig.add_subplot(2, 3, (iz-1)*3 + 3)
-    h5open(joinpath(R,"nr_convergence_pr4.h5"),"r") do f
+    h5open(joinpath(R,"nr_convergence_pp_odetable.h5"),"r") do f
         mf(itp,nr) = read(HDF5.attributes(f[key(itp,nr,iz)])["massfrac"])
         for (nm, g, col) in (("claimed mass", (itp,nr)->mf(itp,nr), "#c2381f"),
                              ("halo count", (itp,nr)->dat[(itp,nr,iz)].halos, "#1f77b4"))
@@ -102,16 +102,16 @@ for (iz, z) in enumerate(ZS)
     ax3.set_title(@sprintf("Binning-free metrics, \$z=%.0f\$", z), fontsize=11)
     ax3.grid(true, alpha=0.25); ax3.legend(fontsize=7)
 end
-fig.suptitle("Does interpolating \$R_{\\max}\$ remove PR4's \$n_R\$ dependence? " *
+fig.suptitle("Does interpolating \$R_{\\max}\$ remove peak-radius (ODE table)'s \$n_R\$ dependence? " *
              "(N=$Nn, L=$(Int(Ll)), Gaussian, one realization)", fontsize=12)
 fig.tight_layout()
-d = joinpath(outdir, "nr_convergence_pr4.pdf"); fig.savefig(d, bbox_inches="tight"); plt.close(fig)
+d = joinpath(outdir, "nr_convergence_pp_odetable.pdf"); fig.savefig(d, bbox_inches="tight"); plt.close(fig)
 println("  wrote ", basename(d))
 
 # The two numbers below need no binning at all: the total claimed mass and the catalogue size.
 # They are the cleanest statement of whether the method's answer depends on n_R.
 println("\nBINNING-FREE METRICS -- ratio to the finest grid (n_R=$(NRS[end])):")
-h5open(joinpath(R,"nr_convergence_pr4.h5"),"r") do f
+h5open(joinpath(R,"nr_convergence_pp_odetable.h5"),"r") do f
     mf(itp,nr,iz) = read(HDF5.attributes(f[key(itp,nr,iz)])["massfrac"])
     for (nm, g) in (("claimed mass fraction", mf),
                     ("halo count", (itp,nr,iz) -> dat[(itp,nr,iz)].halos))
@@ -159,7 +159,7 @@ end
 
 println("\nClaimed mass fraction of the box vs n_R (a single number per run):")
 @printf("%-7s %-9s", "z", "mode"); for nr in NRS; @printf(" nR=%-7d", nr); end; println()
-h5open(joinpath(R,"nr_convergence_pr4.h5"),"r") do f
+h5open(joinpath(R,"nr_convergence_pp_odetable.h5"),"r") do f
     for (iz, z) in enumerate(ZS), itp in ITP
         @printf("%-7.1f %-9s", z, itp ? "interp" : "floored")
         for nr in NRS

@@ -1,6 +1,6 @@
 # scripts/plot_resolution_1024.jl
-# Resolution check: peak-patch mass functions at N=1024 vs N=512, Gaussian ICs,
-# L=100 h^-1 Mpc, z=5 and z=0, for two methods P1 and PR4 (peak-patch with ODE table).
+# Resolution check: peak-radius mass functions at N=1024 vs N=512, Gaussian ICs,
+# L=100 h^-1 Mpc, z=5 and z=0, for two peak-radius barriers: constant and ODE table.
 #
 # Each N keeps its OWN mass grid (R_min = 3L/N sets the lowest mass; the N=1024 grid
 # extends 8x lower than the N=512 one). The comparison uses the "matched" N=512 run,
@@ -53,8 +53,8 @@ ratio(mt, iz) = [ (ok(nlo[mt][iz][i]) && ok(nhi[mt][iz][i])) ?
 x = Mlo ./ Mmin
 
 # ---- figure ------------------------------------------------------------------
-STY = Dict("P1"  => ("#1f77b4", "P1"),
-           "PR4" => ("#8c564b", "PR4"))
+STY = Dict("pp_constant" => ("#1f77b4", "pp constant"),
+           "pp_odetable" => ("#8c564b", "pp ODE table"))
 
 fig = plt.figure(figsize=(8.0, 7.0))
 for (im, mt) in enumerate(mtags), (iz, z) in enumerate(zs)
