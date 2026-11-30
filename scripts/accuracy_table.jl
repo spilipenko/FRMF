@@ -129,7 +129,9 @@ const BLABEL = Dict("constant"=>"const", "st"=>"ST", "diffusing"=>"diff",
 rows = Tuple{String,Tuple{String,String,Any}}[]
 for m in ("exceedance","shoreline","pp"), b in ("constant","st","diffusing",
                                                 "deformation","esptau","odetable")
-    push!(rows, ("$(MLABEL[m]) / $(BLABEL[b])", ("std", m, b)))
+    lab = "$(MLABEL[m]) / $(BLABEL[b])"
+    (m != "pp" && b in ("deformation","esptau","odetable")) && (lab *= " (0.84)")
+    push!(rows, (lab, ("std", m, b)))
 end
 push!(rows, ("PP / ODE (0.95)", ("scan", "pp_odetable", 0.95)))
 push!(rows, ("S / ODE (0.60)", ("scan", "shoreline_odetable", 0.60)))
