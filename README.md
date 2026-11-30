@@ -216,7 +216,7 @@ The full physics and mathematics specification is in `FRMF_project.md`.
 FRMF was developed with assistance from large language models. For transparency, the models and
 harnesses used are recorded here:
 
-- **Claude Opus 5** and **Claude Sonnet 5** (Anthropic), via **Claude Code** — used for code
+- **Claude Opus 5** and **Claude Sonnet 4.6** (Anthropic), via **Claude Code** — used for code
   generation, refactoring, debugging, tests, and documentation during the bulk of the project's
   development.
 - **DeepSeek V4 Pro**, via the **OpenCode** agent harness — used for the final public-release
