@@ -16,7 +16,8 @@ FRMF provides three mass-function methods — **exceedance** (`compute_exceedanc
 **shoreline** (`compute_shoreline`), and **peak-patch** (`compute_pp`) — sharing one
 interface and all compatible with any of six collapse barriers: constant, Sheth–Tormen,
 diffusing (Maggiore–Riotto), Sandvik deformation-tensor, ESPτ shear, and the BM96 ODE table.
-The full physics and mathematics specification is in `FRMF_project.md`.
+The full physics and mathematics specification is in `FRMF_project.md`. The description
+of results and rating of barriers and methods in the paper (in preparation).
 
 ## Features
 
