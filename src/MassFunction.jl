@@ -357,6 +357,7 @@ function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 f_p  = zeros(Float64, n_R, n_z)
                 s3_p = zeros(Float64, n_R)
                 σ_p  = zeros(Float64, n_R)
+                reset!(barrier, r, seed)
                 for (i, R) in enumerate(R_arr)
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                     s3_p[i] = measure_skewness(delta_R)
@@ -366,6 +367,7 @@ function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                 dh = nothing
                 dh_cpu2, _, _ = generator(N, L, A, cosmo; seed = seed + r - 1, anti = true)
                 dh = to_device(dh_cpu2)
+                reset!(barrier, r, seed)
                 for (i, R) in enumerate(R_arr)
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                     s3_m = measure_skewness(delta_R)
@@ -377,6 +379,7 @@ function _compute_mf(N::Int, L::Float64, z, cosmo::CosmologyParams;
                     s3_per[r, i]         = (s3_p[i] + s3_m) / 2
                 end
             else
+                reset!(barrier, r, seed)
                 for (i, R) in enumerate(R_arr)
                     smooth_field_into!(delta_R, work_hat, dh, k_dev, Float64(R), N, norm, irfft_plan)
                     f_per[r, i, :] .= _exceedance_row(i, dh, norm)

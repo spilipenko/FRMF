@@ -612,6 +612,16 @@ end
                         barrier=DiffusingBarrier(0.41))
     @test all(rsdp.f .>= 0.0)
     @test all(rsdp.n .>= 0.0)
+
+    # Regression (2026-12-02): the exceedance path must reset the per-cell walk between
+    # realizations. Before the fix the walk accumulated across realizations, so an Nreal=2
+    # run did not equal the mean of the two single-realization runs (the second realization
+    # inherited the first's walk).
+    b = DiffusingBarrier(0.41)
+    ra  = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=5, Nreal=1, barrier=b)
+    rb  = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=6, Nreal=1, barrier=b)
+    rab = compute_exceedance(N, L, 0.0, cosmo; n_R=8, seed=5, Nreal=2, barrier=b)
+    @test rab.n ≈ (ra.n .+ rb.n) ./ 2 rtol=1e-6
 end
 
 @testset "smt_hmf" begin
